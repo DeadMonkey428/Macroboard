@@ -76,7 +76,7 @@ pub fn serve(
     requests: &Receiver<Request>,
     on_event: &mut dyn FnMut(Event),
 ) -> BoardError {
-    loop {
+    let why = loop {
         if let Ok(req) = requests.try_recv() {
             let r = exchange(link, &req.msg, REQUEST_TIMEOUT, on_event);
             let lost = match &r {
@@ -85,7 +85,7 @@ pub fn serve(
             };
             let _ = req.reply.send(r);
             if let Some(e) = lost {
-                return BoardError::Lost(e);
+                break e;
             }
         } else {
             match link.read_line() {
@@ -93,10 +93,15 @@ pub fn serve(
                 // Senden der nächsten Anfrage, gilt sie als deren Antwort (Protokoll hat keine IDs)
                 Ok(Some(line)) => _ = dispatch(&line, on_event),
                 Ok(None) => {}
-                Err(e) => return lost(e),
+                Err(e) => break e.to_string(),
             }
         }
+    };
+    // Wartende Anfragen nicht hängen lassen
+    for req in requests.try_iter() {
+        let _ = req.reply.send(Err(BoardError::Lost(why.clone())));
     }
+    BoardError::Lost(why)
 }
 
 pub struct PortInfo {
@@ -407,9 +412,14 @@ mod tests {
     #[test]
     fn lost_on_read_error() {
         let mut link = fake(&[], &[]);
-        let (err, _, replies) = run_serve(&mut link, &[json!({"cmd":"hello"})]);
+        let msgs = [json!({"cmd":"hello"}), json!({"cmd":"get_config"})];
+        let (err, _, replies) = run_serve(&mut link, &msgs);
         assert!(matches!(err, BoardError::Lost(_)));
-        assert!(matches!(replies[0], Err(BoardError::Lost(_))));
+        assert!(
+            replies
+                .iter()
+                .all(|r| matches!(r, Err(BoardError::Lost(_))))
+        );
     }
 
     #[test]
