@@ -16,6 +16,10 @@ describe("keyFace", () => {
     expect(keyFace({ type: "host" }, { ...a, target: "https://github.com/" }).icon).toBe("🌐");
     expect(keyFace({ type: "host" }, { ...a, target: "https://github.com/" }).text).toBe("github.com");
     expect(keyFace({ type: "host" })).toEqual({ icon: "🚀", text: "Programm wählen" });
+    // Store-App ohne Anzeigename: nicht „Microsoft“ (Anfang der App-ID), sondern der lesbare Teil
+    const store = { ...a, target: "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App" };
+    expect(keyFace({ type: "host" }, store).text).toBe("WhatsAppDesktop");
+    expect(keyFace({ type: "host" }, { ...a, target: "shell:AppsFolder\\{6D809377-6AF0}\\7-Zip\\7zFM.exe" }).text).toBe("7zFM");
     expect(keyFace({ type: "host" }, { ...a, target: "calc.exe" })).toEqual({ icon: "🧮", text: "Rechner" });
     expect(keyFace({ type: "host" }, { ...a, target: "ms-settings:" })).toEqual({ icon: "⚙", text: "Einstellungen" });
   });

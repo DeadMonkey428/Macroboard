@@ -30,6 +30,9 @@ export function keyFace(entry: KeyEntry, action?: Action, layout?: Map<string, s
           return { icon, text: action.target };
         }
       }
+      // Store-App: shell:AppsFolder\Herausgeber.AppName_hash!App → „AppName“
+      const store = /^shell:AppsFolder\\([^\\]*?)_[a-z0-9]+!/i.exec(action.target);
+      if (store) return { icon, text: store[1].split(".").pop() || store[1] };
       const file = action.target.split(/[\\/]/).filter(Boolean).pop() ?? action.target;
       return { icon, text: file.replace(/\.[^.]+$/, "") };
     }

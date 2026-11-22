@@ -13,6 +13,7 @@
   import BoardPanel from "$lib/components/BoardPanel.svelte";
 
   let selected = $state(0);
+  let page: "board" | "settings" = $state("board");
   let dropKey: number | null = $state(null);
   let keyEls: HTMLElement[] = $state([]);
 
@@ -47,7 +48,13 @@
 <main>
   <header>
     <div class="brand"><span class="logo">▦</span> MacroBoard</div>
-    <StatusPill />
+    <div class="right">
+      <StatusPill />
+      <button class="gear" class:active={page === "settings"} title="Einstellungen"
+        onclick={() => (page = page === "settings" ? "board" : "settings")}>
+        {page === "settings" ? "✕ Schließen" : "⚙ Einstellungen"}
+      </button>
+    </div>
   </header>
 
   {#if $appState?.update_mode}
@@ -58,6 +65,14 @@
     </div>
   {/if}
 
+  {#if page === "settings"}
+    <div class="settings">
+      <div class="card">
+        <h2>Einstellungen</h2>
+        <BoardPanel />
+      </div>
+    </div>
+  {:else}
   <div class="content">
     <div class="stage" class:dim={$appState?.connection !== "connected"}>
       <BoardView bind:selected bind:keyEls {dropKey} />
@@ -71,10 +86,9 @@
       {:else}
         <p class="hint">Sobald das Board verbunden ist, kannst du hier Tasten und Beleuchtung einstellen.</p>
       {/if}
-      <hr />
-      <BoardPanel />
     </aside>
   </div>
+  {/if}
 
   {#if $lastError || $appState?.last_error}
     <button class="toast" title="Schließen" onclick={() => { lastError.set(null); invoke("clear_error"); }}>
@@ -85,6 +99,14 @@
 
 <style>
   main { height: 100vh; display: flex; flex-direction: column; }
+  .right { display: flex; align-items: center; gap: 10px; }
+  .gear { padding: 5px 12px; border-radius: 999px; font-size: 12px; }
+  .settings { flex: 1; overflow-y: auto; display: flex; justify-content: center; padding: 28px; }
+  .card {
+    width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; align-self: flex-start;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px;
+  }
+  .card h2 { margin: 0; font-size: 18px; }
   header {
     display: flex; justify-content: space-between; align-items: center;
     padding: 14px 22px; border-bottom: 1px solid var(--border);
