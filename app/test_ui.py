@@ -167,3 +167,53 @@ def test_board_error_shows_message():
     w.save_to_board()
     assert w.errors == ["keys[0].codes: doppelte Codes"]
     assert w.client is c and w.dirty  # verbunden bleiben, Änderung nicht als gespeichert markieren
+
+
+# --- Beleuchtung ---
+
+def test_led_panel_loads_config():
+    w, _ = window()
+    p = w.leds_panel
+    assert (p.effect(), p.brightness(), p.speed()) == ("rainbow", 77, 5)
+
+
+def test_led_changes_are_throttled_into_one_preview():
+    w, c = window()
+    p = w.leds_panel
+    for b in (10, 20, 30):
+        p.set_brightness(b)
+    p.set_effect("static")
+    p.set_color(0, [255, 0, 0])
+    assert w.dirty and c.sent == []
+    p.flush()
+    want = dict(CONFIG["leds"], brightness=30, effect="static", colors=[[255, 0, 0]] + [[255, 255, 255]] * 8)
+    assert c.sent == [({"leds": want}, False)]
+    p.flush()
+    assert len(c.sent) == 1  # nichts mehr offen
+
+
+def test_led_timer_sends_by_itself():
+    from PySide6.QtTest import QTest
+    w, c = window()
+    w.leds_panel.set_speed(9)
+    QTest.qWait(300)
+    assert len(c.sent) == 1 and c.sent[0][0]["leds"]["speed"] == 9
+
+
+def test_press_color_none():
+    w, c = window()
+    w.leds_panel.set_press_color(None)
+    w.leds_panel.flush()
+    assert c.sent[-1][0]["leds"]["press_color"] is None
+
+
+def test_discard_reloads_led_panel():
+    w, _ = window()
+    w.leds_panel.set_effect("off")
+    w.leds_panel.flush()
+    w.discard()
+    assert w.leds_panel.effect() == "rainbow" and not w.dirty
+
+
+def test_led_panel_disabled_without_board():
+    assert not MainWindow(finder=lambda: None).leds_panel.isEnabled()

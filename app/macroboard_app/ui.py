@@ -2,10 +2,11 @@
 import copy
 import sys
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QGroupBox,
-    QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QRadioButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QGroupBox,
+    QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QRadioButton, QSlider, QVBoxLayout, QWidget,
 )
 
 from .client import BoardError, ConnectionLost, find_board
@@ -166,6 +167,148 @@ class KeyDialog(QDialog):
         return True  # auch Esc/Tab/Enter gehören zur Kombination, nicht zum Dialog
 
 
+EFFECTS = (("off", "Aus"), ("static", "Statisch"), ("rainbow", "Regenbogen"), ("breathe", "Atmen"))
+PREVIEW_MS = 100  # höchstens ~10 Vorschau-Nachrichten pro Sekunde
+
+
+class LedPanel(QGroupBox):
+    """Beleuchtung: jede Änderung geht gedrosselt als Vorschau (save:false) ans Board."""
+
+    def __init__(self, window):
+        super().__init__("Beleuchtung")
+        self._win = window
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(PREVIEW_MS)
+        self._timer.timeout.connect(self.flush)
+        self._pending = False
+
+        self._effect = QComboBox()
+        for key, name in EFFECTS:
+            self._effect.addItem(name, key)
+        self._effect.currentIndexChanged.connect(lambda _: self.set_effect(self._effect.currentData()))
+        self._brightness = QSlider(Qt.Horizontal)
+        self._brightness.setRange(0, 255)
+        self._brightness.valueChanged.connect(self.set_brightness)
+        self._speed = QSlider(Qt.Horizontal)
+        self._speed.setRange(1, 10)
+        self._speed.valueChanged.connect(self.set_speed)
+
+        colors = QGridLayout()
+        self._color_btns = []
+        for i in range(9):
+            b = QPushButton(str(i + 1))
+            b.setMinimumSize(40, 28)
+            b.clicked.connect(lambda _=False, i=i: self._pick_color(i))
+            colors.addWidget(b, i // 3, i % 3)
+            self._color_btns.append(b)
+        self._press_btn = QPushButton()
+        self._press_btn.clicked.connect(self._pick_press_color)
+        self._press_none = QCheckBox("keine")
+        self._press_none.toggled.connect(
+            lambda off: self.set_press_color(None if off else (self._leds()["press_color"] or [255, 255, 255])))
+
+        form = QGridLayout(self)
+        form.addWidget(QLabel("Effekt"), 0, 0)
+        form.addWidget(self._effect, 0, 1)
+        form.addWidget(QLabel("Helligkeit"), 1, 0)
+        form.addWidget(self._brightness, 1, 1)
+        form.addWidget(QLabel("Tempo"), 2, 0)
+        form.addWidget(self._speed, 2, 1)
+        form.addWidget(QLabel("Farben\n(statisch/atmen)"), 3, 0)
+        form.addLayout(colors, 3, 1)
+        press = QHBoxLayout()
+        press.addWidget(self._press_btn, 1)
+        press.addWidget(self._press_none)
+        form.addWidget(QLabel("Beim Drücken"), 4, 0)
+        form.addLayout(press, 4, 1)
+
+    # --- Werte (auch für Tests) ---
+
+    def effect(self):
+        return self._effect.currentData()
+
+    def brightness(self):
+        return self._brightness.value()
+
+    def speed(self):
+        return self._speed.value()
+
+    def set_effect(self, key):
+        self._change("effect", key)
+
+    def set_brightness(self, value):
+        self._change("brightness", value)
+
+    def set_speed(self, value):
+        self._change("speed", value)
+
+    def set_color(self, i, rgb):
+        colors = [list(c) for c in self._leds()["colors"]]
+        colors[i] = list(rgb)
+        self._change("colors", colors)
+
+    def set_press_color(self, rgb):
+        self._change("press_color", None if rgb is None else list(rgb))
+
+    def load(self, leds):
+        """Widgets auf `leds` setzen, ohne Änderungen auszulösen."""
+        widgets = (self._effect, self._brightness, self._speed, self._press_none)
+        for w in widgets:
+            w.blockSignals(True)
+        self._effect.setCurrentIndex(self._effect.findData(leds["effect"]))
+        self._brightness.setValue(leds["brightness"])
+        self._speed.setValue(leds["speed"])
+        self._press_none.setChecked(leds["press_color"] is None)
+        for w in widgets:
+            w.blockSignals(False)
+        for i, (b, c) in enumerate(zip(self._color_btns, leds["colors"])):
+            _paint(b, c, str(i + 1))
+        _paint(self._press_btn, leds["press_color"], "")
+
+    def flush(self):
+        self._timer.stop()
+        if self._pending:
+            self._pending = False
+            self._win.send_preview(self._leds())
+
+    # --- intern ---
+
+    def _leds(self):
+        return self._win.config["leds"]
+
+    def _change(self, field, value):
+        if self._win.config is None:
+            return
+        self._win.config["leds"] = dict(self._leds(), **{field: value})
+        self._win.dirty = True
+        self._win._refresh()
+        self._pending = True
+        if not self._timer.isActive():  # Drosseln, nicht Entprellen: beim Ziehen alle 100 ms senden
+            self._timer.start()
+
+    def _pick_color(self, i):
+        c = QColorDialog.getColor(QColor(*self._leds()["colors"][i]), self, "Farbe Taste %d" % (i + 1))
+        if c.isValid():
+            self.set_color(i, [c.red(), c.green(), c.blue()])
+
+    def _pick_press_color(self):
+        c = QColorDialog.getColor(QColor(*(self._leds()["press_color"] or [255, 255, 255])), self,
+                                  "Farbe beim Drücken")
+        if c.isValid():
+            self.set_press_color([c.red(), c.green(), c.blue()])
+
+
+def _paint(button, rgb, label):
+    if rgb is None:
+        button.setStyleSheet("")
+        button.setText(label or "—")
+        return
+    button.setText(label)
+    text = "#000" if sum(rgb) > 380 else "#fff"
+    button.setStyleSheet("background-color: rgb(%d,%d,%d); color: %s;" % (*rgb, text))
+
+
 class MainWindow(QMainWindow):
     def __init__(self, finder=find_board):
         super().__init__()
@@ -200,9 +343,12 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self._discard_btn)
         bottom.addWidget(self._save_btn)
 
+        self.leds_panel = LedPanel(self)
+
         self._layout = QVBoxLayout()
         self._layout.addLayout(top)
         self._layout.addLayout(grid)
+        self._layout.addWidget(self.leds_panel)
         self._layout.addLayout(bottom)
         central = QWidget()
         central.setLayout(self._layout)
@@ -295,4 +441,7 @@ class MainWindow(QMainWindow):
             b.setEnabled(ok)
         self._save_btn.setEnabled(ok)
         self._discard_btn.setEnabled(ok and self.dirty)
+        self.leds_panel.setEnabled(ok)
+        if self.config:
+            self.leds_panel.load(self.config["leds"])
         self.setWindowTitle("MacroBoard" + (" *" if self.dirty else ""))
