@@ -5,6 +5,18 @@ import os
 ICON_BYTES = 360  # 72×40 Pixel, 5 Seiten × 72 Spalten
 
 
+def parse_oled_slots(text):
+    """'1,2,3' (Tastennummern mit Display) → [0, 1, 2]. Ungültiges wird ignoriert.
+    Nötig, weil das Auswählen eines *leeren* Mux-Kanals den Multiplexer bis zum Stromzyklus lahmlegt –
+    die Firmware darf nur Plätze ansprechen, an denen wirklich ein Display steckt."""
+    slots = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if part.isdigit() and 1 <= int(part) <= 9 and int(part) - 1 not in slots:
+            slots.append(int(part) - 1)
+    return sorted(slots)
+
+
 class IconStore:
     def __init__(self, root="/icons", writable=True):
         self.root = root

@@ -14,6 +14,7 @@ from adafruit_hid.consumer_control import ConsumerControl
 import adafruit_tca9548a
 import adafruit_ssd1306
 
+import os
 import storage
 
 import icons_store
@@ -125,11 +126,15 @@ try:
     i2c = busio.I2C(scl=board.GP13, sda=board.GP12, frequency=400_000)
     found = bus_scan(i2c)
     print("I2C-Geräte:", [hex(a) for a in found])
+    # Nur Plätze mit Display ansprechen (settings.toml: MACROBOARD_OLEDS = "1,2,3,4,5"). Einen leeren
+    # Mux-Kanal auszuwählen legt den Multiplexer bis zum nächsten Stromzyklus lahm (am Prototyp gemessen).
+    slots = icons_store.parse_oled_slots(os.getenv("MACROBOARD_OLEDS", "1,2,3,4,5"))
     buses = []
     if MUX_ADDR in found:
         tca = adafruit_tca9548a.TCA9548A(i2c, MUX_ADDR)
-        buses = [(ch, tca[ch]) for ch in range(8)]
-    buses.append((8, DirectBus(i2c)))
+        buses = [(ch, tca[ch]) for ch in slots if ch < 8]
+    if 8 in slots:
+        buses.append((8, DirectBus(i2c)))
     for key, bus in buses:
         try:
             oleds[key] = adafruit_ssd1306.SSD1306_I2C(width=WIDTH, height=HEIGHT, i2c=bus, addr=0x3C)

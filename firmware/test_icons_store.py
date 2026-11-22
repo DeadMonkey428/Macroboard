@@ -54,6 +54,14 @@ def test_clear_removes_file_and_is_quiet_when_missing():
     shutil.rmtree(os.path.dirname(root))
 
 
+def test_parse_oled_slots():
+    from icons_store import parse_oled_slots
+    assert parse_oled_slots("1,2,3,4,5") == [0, 1, 2, 3, 4]      # Tastennummern 1–9 → Index 0–8
+    assert parse_oled_slots(" 9, 1 ,1") == [0, 8]                 # Leerzeichen, Doppelte, sortiert
+    assert parse_oled_slots("") == [] and parse_oled_slots(None) == []
+    assert parse_oled_slots("0,10,x,3") == [2]                    # Ungültiges wird ignoriert
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
