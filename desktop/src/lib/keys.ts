@@ -96,7 +96,10 @@ export function comboLabel(codes: number[], layout?: Map<string, string>): strin
   }
   for (const c of codes) {
     if (isModifier(c)) continue;
-    const local = HID_TO_CODE[c] ? layout?.get(HID_TO_CODE[c])?.trim().toUpperCase() : undefined;
+    const raw = HID_TO_CODE[c] ? layout?.get(HID_TO_CODE[c])?.trim() : undefined;
+    const upper = raw?.toUpperCase();
+    // Großschreibung nur, wenn sie ein Zeichen bleibt („ß“ würde sonst zu „SS“)
+    const local = upper && raw && upper.length === raw.length ? upper : raw;
     parts.push(local || HID_NAMES[c] || hex(c));
   }
   return parts.join("+");

@@ -31,6 +31,8 @@ describe("comboLabel", () => {
 
   it("uses the layout map", () => {
     expect(comboLabel([4], new Map([["KeyA", "a"]]))).toBe("A");
+    // „ß“ würde mit toUpperCase() zu „SS“ – dann lieber Originalzeichen
+    expect(comboLabel([45], new Map([["Minus", "ß"]]))).toBe("ß");
   });
 });
 
