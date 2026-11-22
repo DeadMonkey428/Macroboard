@@ -2,6 +2,7 @@ mod actions;
 mod app;
 mod autosave;
 mod board;
+mod programs;
 
 use app::{Shared, State};
 use serde_json::Value;
@@ -49,6 +50,17 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
     if on { m.enable() } else { m.disable() }.map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+fn list_programs() -> Vec<programs::Program> {
+    programs::list_programs(&programs::start_menu_roots())
+}
+
+/// Shell-Aufrufe können dauern → eigener Blocking-Thread statt Haupt-/Async-Thread.
+#[tauri::command]
+async fn get_icon(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || programs::icon_data_url(&path)).await.ok().flatten()
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     quit_app(&app);
@@ -83,7 +95,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, rescan, clear_error, get_autostart, set_autostart, quit
+            get_state, set_config, set_action, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
