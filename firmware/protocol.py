@@ -1,0 +1,108 @@
+# MacroBoard Protokoll v1 – reine Logik ohne Hardware.
+# Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
+import json
+
+KEY_COUNT = 9
+MAX_LINE = 2048
+HELLO = {"ok": True, "device": "macroboard", "proto": 1, "fw": "circuitpython-0.1", "keys": 9}
+
+EFFECTS = ("off", "static", "rainbow", "breathe")
+_MAGIC = b"MB\x01"
+
+
+def default_config():
+    keys = [{"type": "consumer", "code": c} if c else {"type": "none"}
+            for c in (402, 0, 233, 234, 226, 181, 182, 205, 0)]
+    leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
+            "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
+            "press_color": [255, 255, 255]}
+    return {"keys": keys, "leds": leds}
+
+
+def _int(x, lo, hi, what):
+    if type(x) is not int or not lo <= x <= hi:
+        raise ValueError("%s muss eine Zahl %d-%d sein" % (what, lo, hi))
+    return x
+
+
+def _list(x, what):
+    if not isinstance(x, list):
+        raise ValueError("%s muss eine Liste sein" % what)
+    return x
+
+
+def _entry(e, i):
+    if not isinstance(e, dict):
+        raise ValueError("keys[%d] muss ein Objekt sein" % i)
+    t = e.get("type")
+    if t == "none":
+        return {"type": "none"}
+    if t == "consumer":
+        return {"type": "consumer", "code": _int(e.get("code"), 1, 1023, "keys[%d].code" % i)}
+    if t == "combo":
+        codes = [_int(c, 4, 231, "keys[%d].codes" % i) for c in _list(e.get("codes"), "keys[%d].codes" % i)]
+        if not 1 <= len(codes) <= 8:
+            raise ValueError("keys[%d].codes: 1-8 Codes" % i)
+        if len(set(codes)) != len(codes):
+            raise ValueError("keys[%d].codes: doppelte Codes" % i)
+        if len([c for c in codes if c < 224]) > 6:
+            raise ValueError("keys[%d].codes: max. 6 Tasten ohne Modifier" % i)
+        return {"type": "combo", "codes": codes}
+    raise ValueError("keys[%d].type unbekannt" % i)
+
+
+def validate_keys(obj):
+    if len(_list(obj, "keys")) != KEY_COUNT:
+        raise ValueError("keys muss genau %d Einträge haben" % KEY_COUNT)
+    return [_entry(e, i) for i, e in enumerate(obj)]
+
+
+def _color(c, what):
+    if len(_list(c, what)) != 3:
+        raise ValueError("%s muss [r,g,b] sein" % what)
+    return [_int(v, 0, 255, what) for v in c]
+
+
+def validate_leds(obj):
+    if not isinstance(obj, dict):
+        raise ValueError("leds muss ein Objekt sein")
+    if obj.get("effect") not in EFFECTS:
+        raise ValueError("leds.effect unbekannt")
+    colors = _list(obj.get("colors"), "leds.colors")
+    if len(colors) != KEY_COUNT:
+        raise ValueError("leds.colors muss genau %d Farben haben" % KEY_COUNT)
+    if "press_color" not in obj:
+        raise ValueError("leds.press_color fehlt")
+    pc = obj["press_color"]
+    return {"effect": obj["effect"],
+            "brightness": _int(obj.get("brightness"), 0, 255, "leds.brightness"),
+            "speed": _int(obj.get("speed"), 1, 10, "leds.speed"),
+            "colors": [_color(c, "leds.colors") for c in colors],
+            "press_color": None if pc is None else _color(pc, "leds.press_color")}
+
+
+def merge_config(current, incoming):
+    if not isinstance(incoming, dict):
+        raise ValueError("config muss ein Objekt sein")
+    keys = validate_keys(incoming["keys"]) if "keys" in incoming else current["keys"]
+    leds = validate_leds(incoming["leds"]) if "leds" in incoming else current["leds"]
+    # Kopie über JSON, damit die neue Config nichts mit `current` teilt.
+    return json.loads(json.dumps({"keys": keys, "leds": leds}))
+
+
+def pack(config):
+    body = json.dumps(config).encode("utf-8")
+    return _MAGIC + len(body).to_bytes(2, "big") + body
+
+
+def unpack(data):
+    try:
+        if bytes(data[:3]) != _MAGIC:
+            raise ValueError("Kopf")
+        n = int.from_bytes(bytes(data[3:5]), "big")
+        body = bytes(data[5:5 + n])
+        if len(body) != n:
+            raise ValueError("Länge")
+        return merge_config(default_config(), json.loads(body.decode("utf-8")))
+    except Exception:  # ponytail: jeder kaputte Speicherinhalt -> Standard, nie Absturz
+        return default_config()
