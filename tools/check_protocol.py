@@ -52,10 +52,14 @@ def connect(port):
 
 def run(c):
     h = c.hello()
-    check("hello v2", h.get("device") == "macroboard" and h.get("proto") == 2 and h.get("keys") == 9
+    check("hello v3", h.get("device") == "macroboard" and h.get("proto") == 3 and h.get("keys") == 9
           and isinstance(h.get("fw"), str), h)
     t = h.get("time_ms")
     check("hello time_ms 0..191999", type(t) is int and 0 <= t < 192000, t)
+    displays = h.get("displays")
+    check("hello displays", isinstance(displays, list) and all(type(k) is int and 0 <= k <= 8 for k in displays), h)
+    check("hello update_mode", isinstance(h.get("update_mode"), bool), h)
+    icon_checks(c, displays or [], h.get("update_mode"))
 
     orig = c.get_config()
     check("get_config", len(orig.get("keys", [])) == 9 and isinstance(orig.get("leds"), dict), orig)
@@ -68,6 +72,28 @@ def run(c):
         except Exception:
             pass
         raise
+
+
+def icon_checks(c, displays, update_mode):
+    import base64
+    checker = bytes(0xAA if (i // 72) % 2 else 0x55 for i in range(360))  # Schachbrett
+    data = base64.b64encode(checker).decode()
+    no_display = next((k for k in range(9) if k not in displays), None)
+    if no_display is not None:
+        expect_error(c, "set_icon an Taste ohne Display", {"cmd": "set_icon", "key": no_display, "data": data})
+    if not displays:
+        print("        (keine Displays gemeldet – set_icon/clear_icon auf echten Displays übersprungen)")
+        return
+    k = displays[0]
+    expect_error(c, "set_icon 359 Bytes", {"cmd": "set_icon", "key": k, "data": base64.b64encode(checker[:359]).decode()})
+    expect_error(c, "set_icon kein Base64", {"cmd": "set_icon", "key": k, "data": "!!!"})
+    try:
+        r = c.send_raw((json.dumps({"cmd": "set_icon", "key": k, "data": data}) + "\n").encode())
+        ok = r.get("ok") is True or (update_mode and r.get("error") == "update_mode")
+        check("set_icon (Schachbrett auf Taste %d)" % (k + 1), ok, r)
+        check("clear_icon", c.request({"cmd": "clear_icon", "key": k})["ok"])
+    except (BoardError, ConnectionLost) as e:
+        check("set_icon/clear_icon", False, e)
 
 
 def _checks(c, orig):

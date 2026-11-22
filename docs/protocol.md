@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v2
+# MacroBoard Protokoll v3
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":2,"fw":"circuitpython-0.2","keys":9,"time_ms":12345}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":3,"fw":"circuitpython-0.4","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -60,3 +60,12 @@ Regeln:
 - Bei jedem Wechsel jeder Taste (alle Typen) sendet das Board `{"event":"key","key":<0-8>,"down":true|false}` als eigene Zeile.
 - Nur wenn der Datenkanal am PC geöffnet ist (DTR gesetzt). Schreiben blockiert nie lange; geht eine Zeile verloren, wird sie nicht wiederholt.
 - Ereignisse können zwischen Anfrage und Antwort eintreffen. Antworten erkennt man an `"ok"`, Ereignisse an `"event"`. Die Reihenfolge der Antworten bleibt strikt.
+
+## OLED-Icons (v3)
+
+- `hello` meldet `displays` (Tasten-Indizes 0–8 mit OLED) und `update_mode` (Taste 1 beim Einstecken: Laufwerk gehört Windows, Icons werden nicht gespeichert).
+- `{"cmd":"set_icon","key":<k>,"data":"<Base64, genau 360 Bytes>"}` → `{"ok":true}`; Board zeigt das Icon sofort und speichert `/icons/<k>.bin` (nur bei Änderung). Im Update-Modus: angezeigt, Antwort `{"ok":false,"error":"update_mode"}`.
+- `{"cmd":"clear_icon","key":<k>}` → Datei löschen, Tastennummer anzeigen.
+- Format: SSD1306-Seitenformat 72×40 – Byte `page*72 + x`, Bit `y % 8` (LSB oben), 1 = Pixel an.
+- Taste ohne Display, falsche Länge, kein Base64 → Fehlerantwort.
+- Welche Plätze bestückt sind, steht in `settings.toml` (`MACROBOARD_OLEDS = "1,2,3,4,5"`). Die Firmware spricht nur diese an: einen leeren Mux-Kanal auszuwählen legt den Multiplexer bis zum Stromzyklus lahm.
