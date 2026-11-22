@@ -4,7 +4,8 @@ import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 2, "fw": "circuitpython-0.3", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 3, "fw": "circuitpython-0.4", "keys": 9}
+ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
 EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
@@ -152,8 +153,34 @@ def key_event(i, down):
     return _resp({"event": "key", "key": i, "down": down})
 
 
-def handle_line(line, config, time_ms=0):
-    """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)"""
+def _icon_key(msg, icons):
+    key = msg.get("key")
+    if type(key) is not int or icons is None or key not in icons.displays:
+        raise ValueError("Taste ohne Display")
+    return key
+
+
+def _set_icon(msg, icons):
+    key = _icon_key(msg, icons)
+    data = msg.get("data")
+    if not isinstance(data, str):
+        raise ValueError("data fehlt")
+    try:
+        import binascii
+        raw = binascii.a2b_base64(data)
+    except Exception:
+        raise ValueError("data ist kein Base64")
+    if len(raw) != ICON_BYTES:
+        raise ValueError("Icon muss %d Bytes haben" % ICON_BYTES)
+    icons.show(key, raw)
+    if not icons.save(key, raw):
+        return error_response("update_mode")  # angezeigt, aber nicht gespeichert
+    return _resp({"ok": True})
+
+
+def handle_line(line, config, time_ms=0, icons=None):
+    """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)
+    icons: Objekt mit displays, update_mode, show(key, data), save(key, data) -> bool, clear(key)."""
     try:
         msg = json.loads(bytes(line).decode("utf-8"))
     except Exception:
@@ -164,7 +191,17 @@ def handle_line(line, config, time_ms=0):
     if cmd == "hello":
         hello = dict(HELLO)
         hello["time_ms"] = time_ms
+        hello["displays"] = list(icons.displays) if icons else []
+        hello["update_mode"] = bool(icons and icons.update_mode)
         return _resp(hello), None, False
+    if cmd in ("set_icon", "clear_icon"):
+        try:
+            if cmd == "set_icon":
+                return _set_icon(msg, icons), None, False
+            icons.clear(_icon_key(msg, icons))
+            return _resp({"ok": True}), None, False
+        except Exception as e:  # Vertrauensgrenze
+            return error_response(str(e) or "ungültiges Icon"), None, False
     if cmd == "get_config":
         return _resp({"ok": True, "config": config}), None, False
     if cmd == "set_config":

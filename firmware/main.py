@@ -1,4 +1,4 @@
-# MacroBoard Firmware (CircuitPython) – Protokoll v1, siehe docs/protocol.md
+# MacroBoard Firmware (CircuitPython) – Protokoll v3, siehe docs/protocol.md
 import time
 import board
 import busio
@@ -14,7 +14,9 @@ from adafruit_hid.consumer_control import ConsumerControl
 import adafruit_tca9548a
 import adafruit_ssd1306
 
-import icons
+import storage
+
+import icons_store
 import protocol
 from engine import KeyEngine
 from leds import frame
@@ -31,37 +33,118 @@ def ticks_diff(a, b):
 
 
 # ---------------------------------------------
-# OLEDs (optional): 72x40 SSD1306 an TCA9548A-Kanälen 0–4
+# OLEDs (optional): 0,42" 72x40 SSD1306 (0x3C) – Mux-Kanal 0–7 = Taste 1–8, U10 direkt = Taste 9
 # ---------------------------------------------
 WIDTH = 72
 HEIGHT = 40
+MUX_ADDR = 0x70
+UPDATE_MODE = storage.getmount("/").readonly  # boot.py: Taste 1 beim Einstecken → Laufwerk gehört Windows
 
 
-def draw_icon(oled, icon_data, width, height):
-    """Zeichnet ein 1-Bit-Icon (MSB-first, gesetztes Bit = Pixel an). Langsam (~0,6 s) –
-    nur beim Start bzw. wenn sich das Icon ändert, nie bei Tastendrücken."""
-    bytes_per_row = (width + 7) // 8
-    for row in range(height):
-        for col in range(width):
-            bit = icon_data[row * bytes_per_row + (col // 8)] & (1 << (7 - (col % 8)))
-            oled.pixel(col, row, 1 if bit else 0)
+class DirectBus:
+    """I²C für U10 (Taste 9): hat dieselbe Adresse wie die Mux-Displays → vor jedem Zugriff alle
+    Mux-Kanäle abschalten, sonst antworten zwei Displays gleichzeitig."""
+
+    def __init__(self, i2c):
+        self.i2c = i2c
+
+    def try_lock(self):
+        if not self.i2c.try_lock():
+            return False
+        try:
+            self.i2c.writeto(MUX_ADDR, b"\x00")
+        except OSError:
+            pass  # kein Mux bestückt → nichts abzuschalten (Sperre bleibt korrekt gehalten)
+        return True
+
+    def unlock(self):
+        self.i2c.unlock()
+
+    def writeto(self, *args, **kwargs):
+        return self.i2c.writeto(*args, **kwargs)
+
+    def readfrom_into(self, *args, **kwargs):
+        return self.i2c.readfrom_into(*args, **kwargs)
+
+    def writeto_then_readfrom(self, *args, **kwargs):
+        return self.i2c.writeto_then_readfrom(*args, **kwargs)
+
+    def scan(self):
+        return self.i2c.scan()
+
+
+def show_number(oled, key):
+    oled.fill(0)
+    oled.text(str(key + 1), 28, 8, 1, size=3)  # ohne Icon: Tastennummer groß in der Mitte
     oled.show()
 
 
-icon_list = [icons.icon_calc, icons.icon_notepad, icons.icon_volume_up,
-             icons.icon_volume_down, icons.icon_volume_mute]
-displays = []
-# ponytail: OLEDs optional – Boards ohne Mux/Displays laufen ohne sie weiter
+def show_icon(oled, data):
+    # Icon liegt schon im Display-Format (Seiten × Spalten) → direkt in den Puffer, ~11 ms
+    oled.buffer[1:] = data
+    oled.show()
+
+
+class Icons:
+    """Brücke zwischen Protokoll (set_icon/clear_icon) und Displays + Icon-Dateien."""
+
+    def __init__(self, oleds):
+        self.oleds = oleds  # Taste → SSD1306
+        self.displays = sorted(oleds)
+        self.update_mode = UPDATE_MODE
+        self.store = icons_store.IconStore("/icons", not UPDATE_MODE)
+
+    def show(self, key, data):
+        show_icon(self.oleds[key], data)
+
+    def save(self, key, data):
+        return self.store.save(key, data)
+
+    def clear(self, key):
+        self.store.clear(key)
+        show_number(self.oleds[key], key)
+
+
+def bus_scan(i2c):
+    while not i2c.try_lock():
+        pass
+    try:
+        return i2c.scan()
+    finally:
+        i2c.unlock()
+
+
+oleds = {}
+# ponytail: OLEDs optional – Boards ohne Mux/Displays laufen ohne sie weiter.
+# Wichtig: Die Mux-Bibliothek lässt bei einem I²C-Fehler in try_lock die Bus-Sperre stehen → jeder weitere
+# Zugriff würde ewig warten und das Board hinge beim Start. Darum Mux vorher prüfen und nach Fehlern entsperren.
 try:
     i2c = busio.I2C(scl=board.GP13, sda=board.GP12, frequency=400_000)
-    tca = adafruit_tca9548a.TCA9548A(i2c, 0x70)
-    for i in range(len(icon_list)):
-        oled = adafruit_ssd1306.SSD1306_I2C(width=WIDTH, height=HEIGHT, i2c=tca[i], addr=0x3c)
-        draw_icon(oled, icon_list[i], WIDTH, HEIGHT)
-        displays.append(oled)
-        print("OLED Display {} initialisiert".format(i + 1))
+    found = bus_scan(i2c)
+    print("I2C-Geräte:", [hex(a) for a in found])
+    buses = []
+    if MUX_ADDR in found:
+        tca = adafruit_tca9548a.TCA9548A(i2c, MUX_ADDR)
+        buses = [(ch, tca[ch]) for ch in range(8)]
+    buses.append((8, DirectBus(i2c)))
+    for key, bus in buses:
+        try:
+            oleds[key] = adafruit_ssd1306.SSD1306_I2C(width=WIDTH, height=HEIGHT, i2c=bus, addr=0x3C)
+        except (ValueError, OSError):
+            try:
+                i2c.unlock()  # falls die Bibliothek die Sperre nach dem Fehler hält
+            except Exception:
+                pass
 except (RuntimeError, ValueError, OSError) as e:
     print("OLEDs übersprungen:", e)
+icons = Icons(oleds)
+for key, oled in oleds.items():
+    data = icons.store.load(key)
+    if data:
+        show_icon(oled, data)
+    else:
+        show_number(oled, key)
+print("OLEDs an Taste:", [k + 1 for k in icons.displays], "Update-Modus" if UPDATE_MODE else "")
 
 # ---------------------------------------------
 # Config aus dem Dauerspeicher
@@ -120,7 +203,7 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
-        resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS)
+        resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons)
         if new is not None:
             apply(new)
             if save:
@@ -131,12 +214,11 @@ def poll_serial():
 pressed = [False] * 9
 changed_at = [0] * 9
 pressed_at = [None] * 9  # clock_ms des letzten Drucks, für reaktive Effekte
-inverted = [False] * len(displays)
 last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v2).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v3).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms
@@ -169,11 +251,10 @@ def tick():
                 keyboard.release(*codes)
             if cc is not None:
                 consumer.release()
-        if i < len(displays) and inverted[i] != state:
-            inverted[i] = state
+        if i in oleds:
             # Hardware-Invertierung: ein I²C-Befehl (0 ms) statt Neuzeichnen (575 ms gemessen) –
             # sonst gingen schnelle Tastendrücke auf Tasten mit OLED verloren
-            displays[i].invert(state)
+            oleds[i].invert(state)
 
     for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
         consumer.release()
@@ -181,8 +262,12 @@ def tick():
 
     if ticks_diff(now, last_frame) >= LED_FRAME_MS:
         last_frame = now
-        since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in pressed_at]
-        pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
+        if UPDATE_MODE:  # Update-Modus deutlich anzeigen: alle Tasten gelb, langsam pulsierend
+            f = 0.2 + 0.8 * (1 - abs((clock_ms % 2000) - 1000) / 1000)
+            pixels.fill((int(255 * f), int(160 * f), 0))
+        else:
+            since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in pressed_at]
+            pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
         pixels.show()
 
 

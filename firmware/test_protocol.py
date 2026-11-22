@@ -168,7 +168,7 @@ def test_linebuffer_too_long():
 def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
-    assert r == dict(HELLO, time_ms=0) and new is None
+    assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False) and new is None
 
 
 def test_get_config():
@@ -204,15 +204,90 @@ def test_error_response():
     assert json.loads(error_response("line too long")) == {"ok": False, "error": "line too long"}
 
 
-def test_hello_v2():
+def test_hello_time_ms():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 12345)[0])
-    assert r["proto"] == 2 and r["fw"] == "circuitpython-0.3" and r["time_ms"] == 12345
+    assert r["time_ms"] == 12345
     assert json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])["time_ms"] == 0
 
 
 def test_host_type():
     assert validate_keys(keys_with({"type": "host", "x": 1}))[0] == {"type": "host"}
+
+
+class FakeIcons:
+    def __init__(self, displays=(0, 1, 2, 3, 4), update_mode=False):
+        self.displays = list(displays)
+        self.update_mode = update_mode
+        self.shown, self.saved, self.cleared = [], [], []
+
+    def show(self, key, data):
+        self.shown.append((key, data))
+
+    def save(self, key, data):
+        if self.update_mode:
+            return False
+        self.saved.append((key, data))
+        return True
+
+    def clear(self, key):
+        self.cleared.append(key)
+
+
+def b64(data):
+    import binascii
+    return binascii.b2a_base64(data).decode().strip()
+
+
+ICON = bytes(range(256)) + bytes(104)
+
+
+def icon_cmd(icons, msg):
+    from protocol import handle_line
+    resp, new, _ = handle_line(json.dumps(msg).encode(), default_config(), 0, icons)
+    assert new is None
+    return json.loads(resp)
+
+
+def test_hello_v3_reports_displays_and_update_mode():
+    from protocol import handle_line
+    r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True))[0])
+    assert (r["proto"], r["fw"], r["displays"], r["update_mode"]) == (3, "circuitpython-0.4", [0, 8], True)
+    r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
+    assert (r["displays"], r["update_mode"]) == ([], False)
+
+
+def test_set_icon_shows_and_saves():
+    ic = FakeIcons()
+    assert icon_cmd(ic, {"cmd": "set_icon", "key": 2, "data": b64(ICON)}) == {"ok": True}
+    assert ic.shown == [(2, ICON)] and ic.saved == [(2, ICON)]
+
+
+def test_set_icon_in_update_mode_shows_but_reports():
+    ic = FakeIcons(update_mode=True)
+    assert icon_cmd(ic, {"cmd": "set_icon", "key": 2, "data": b64(ICON)}) == {"ok": False, "error": "update_mode"}
+    assert ic.shown == [(2, ICON)] and ic.saved == []
+
+
+def test_set_icon_errors():
+    ic = FakeIcons()
+    for msg in ({"cmd": "set_icon", "key": 6, "data": b64(ICON)},          # Taste ohne Display
+                {"cmd": "set_icon", "key": 9, "data": b64(ICON)},
+                {"cmd": "set_icon", "key": "1", "data": b64(ICON)},
+                {"cmd": "set_icon", "key": 1, "data": b64(ICON[:359])},    # falsche Länge
+                {"cmd": "set_icon", "key": 1, "data": "!!kein base64!!"},
+                {"cmd": "set_icon", "key": 1}):
+        r = icon_cmd(ic, msg)
+        assert r["ok"] is False and r["error"], msg
+    assert ic.shown == [] and ic.saved == []
+    assert icon_cmd(None, {"cmd": "set_icon", "key": 1, "data": b64(ICON)})["ok"] is False  # Board ohne Displays
+
+
+def test_clear_icon():
+    ic = FakeIcons()
+    assert icon_cmd(ic, {"cmd": "clear_icon", "key": 4}) == {"ok": True}
+    assert ic.cleared == [4]
+    assert icon_cmd(ic, {"cmd": "clear_icon", "key": 7})["ok"] is False
 
 
 def test_key_event():
