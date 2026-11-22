@@ -1,0 +1,36 @@
+import { CONSUMER, comboLabel } from "./keys";
+import type { Action, KeyEntry } from "./store";
+
+export interface Face {
+  icon: string;
+  text: string;
+}
+
+const CONSUMER_ICON: Record<number, string> = { 233: "🔊", 234: "🔉", 226: "🔇", 205: "⏯", 181: "⏭", 182: "⏮", 402: "🧮" };
+
+/** Was auf einer Taste im Board-Abbild steht. */
+export function keyFace(entry: KeyEntry, action?: Action, layout?: Map<string, string>): Face {
+  switch (entry.type) {
+    case "combo":
+      return { icon: "⌨", text: comboLabel(entry.codes, layout) };
+    case "consumer":
+      return { icon: CONSUMER_ICON[entry.code] ?? "🎵", text: CONSUMER[entry.code] ?? `Medien ${entry.code}` };
+    case "host": {
+      if (!action?.target) return { icon: "🚀", text: "Programm wählen" };
+      const url = action.target.includes("://");
+      const icon = url ? "🌐" : "🚀";
+      if (action.label) return { icon, text: action.label };
+      if (url) {
+        try {
+          return { icon, text: new URL(action.target).hostname };
+        } catch {
+          return { icon, text: action.target };
+        }
+      }
+      const file = action.target.split(/[\\/]/).filter(Boolean).pop() ?? action.target;
+      return { icon, text: file.replace(/\.[^.]+$/, "") };
+    }
+    default:
+      return { icon: "", text: "—" };
+  }
+}

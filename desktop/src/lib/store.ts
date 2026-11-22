@@ -1,0 +1,72 @@
+// Ansicht des Zustands, der im Rust-Backend lebt. Keine eigene Speicher-Logik hier.
+import { get, writable } from "svelte/store";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Leds } from "./leds";
+
+export type KeyEntry =
+  | { type: "none" }
+  | { type: "combo"; codes: number[] }
+  | { type: "consumer"; code: number }
+  | { type: "host" };
+
+export interface Config {
+  keys: KeyEntry[];
+  leds: Leds;
+}
+
+export interface Action {
+  kind: "open";
+  target: string;
+  args: string;
+  label: string;
+}
+
+export interface AppState {
+  connection: "searching" | "connected" | "too_old" | "lost";
+  port: string | null;
+  fw: string | null;
+  time_ms_at: [number, number] | null;
+  config: Config | null;
+  actions: { keys: Record<string, Action> };
+  dirty: boolean;
+}
+
+export const appState = writable<AppState | null>(null);
+export const pressedKeys = writable<boolean[]>(Array(9).fill(false));
+export const lastError = writable<string | null>(null);
+/** KeyboardEvent.code → Beschriftung im Tastaturlayout des PCs (WebView2 kennt getLayoutMap) */
+export const keyLayout = writable<Map<string, string> | undefined>(undefined);
+
+export async function init() {
+  await listen<AppState>("state", (e) => appState.set(e.payload));
+  await listen<{ key: number; down: boolean }>("key", (e) =>
+    pressedKeys.update((p) => {
+      const next = [...p];
+      next[e.payload.key] = e.payload.down;
+      return next;
+    }),
+  );
+  await listen<string>("error", (e) => lastError.set(e.payload));
+  appState.set(await invoke<AppState>("get_state"));
+  try {
+    const kb = (navigator as unknown as { keyboard?: { getLayoutMap(): Promise<Map<string, string>> } }).keyboard;
+    keyLayout.set(kb ? new Map(await kb.getLayoutMap()) : undefined);
+  } catch {
+    keyLayout.set(undefined);
+  }
+}
+
+/** Config ändern: sofort lokal anzeigen, Rust schickt gedrosselt ans Board und speichert nach 2 s. */
+export function updateConfig(change: (c: Config) => void) {
+  const s = get(appState);
+  if (!s?.config) return;
+  const config = structuredClone(s.config);
+  change(config);
+  appState.set({ ...s, config, dirty: true });
+  invoke("set_config", { config });
+}
+
+export function setAction(key: number, action: Action | null) {
+  return invoke("set_action", { key, action }).catch((e) => lastError.set(String(e)));
+}

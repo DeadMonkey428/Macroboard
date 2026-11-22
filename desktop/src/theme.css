@@ -1,0 +1,70 @@
+/* Neon dunkel – alle Gestaltungswerte an einem Ort. Für eine Umgestaltung nur diese Datei ändern. */
+:root {
+  --bg: #0d0f14;
+  --surface: #171a22;
+  --surface-2: #1f2430;
+  --panel: rgba(255, 255, 255, 0.04);
+  --border: #262b36;
+  --text: #e6e9ef;
+  --text-dim: #8a93a6;
+  --accent: #7c5cff;
+  --accent-2: #ff2e88;
+  --accent-grad: linear-gradient(90deg, var(--accent), var(--accent-2));
+  --ok: #33d17a;
+  --warn: #f5c211;
+  --bad: #ff5a5a;
+
+  --radius: 12px;
+  --radius-sm: 8px;
+  --gap: 16px;
+  --key-size: 132px;
+  --glow-blur: 14px;
+  --font: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.active { background: var(--accent-grad); border-color: transparent; color: #fff; }
+button.primary { background: var(--accent-grad); border: none; color: #fff; }
+
+input[type="text"], select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  width: 100%;
+  user-select: text;
+}
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+input[type="color"] {
+  width: 100%; height: 28px; padding: 0; border: 1px solid var(--border);
+  border-radius: 6px; background: none; cursor: pointer;
+}
+
+h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim); }
+.hint { color: var(--text-dim); font-size: 12px; }
