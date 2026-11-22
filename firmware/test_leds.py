@@ -90,7 +90,7 @@ def test_comet_head_runs_round_the_ring():
     bright = lambda px: [sum(px[k]) for k in ring]
     b0 = bright(frame(cfg("comet"), 0.0, UP))
     assert b0.index(max(b0)) == 0                  # Kopf startet oben links
-    b1 = bright(frame(cfg("comet", speed=5), 0.25, UP))  # 4 Positionen/s bei Tempo 5
+    b1 = bright(frame(cfg("comet", speed=5), 0.3, UP))  # 3,75 Positionen/s bei Tempo 5
     assert b1.index(max(b1)) == 1
     assert sum(frame(cfg("comet"), 0.0, UP)[4]) < max(b0)  # Mitte nur schwach
 
@@ -131,6 +131,18 @@ def test_ripple_ring_travels_outward():
     assert ring[1][2] > ring[4][2] and ring[1][2] > ring[0][2] # dann an den direkten Nachbarn
     since[4] = 5.0
     assert frame(c, 0.0, UP, since) == frame(c, 0.0, UP, NEVER)  # Ring vorbei
+
+
+def test_effects_repeat_exactly_after_192s():
+    # Die Effekt-Uhr läuft bei 192 s im Kreis. Kein Sprung dort ⇔ jeder Effekt ist 192-s-periodisch.
+    # (Funkeln ist bewusst zufällig je Schritt und daher ausgenommen.)
+    for eff in ("rainbow", "wave", "spectrum", "breathe", "comet", "plasma"):
+        for speed in range(1, 11):
+            for t in (0.0, 0.37, 5.5, 100.25):
+                a = frame(cfg(eff, speed=speed), t, UP)
+                b = frame(cfg(eff, speed=speed), t + 192, UP)
+                diff = max(abs(x - y) for pa, pb in zip(a, b) for x, y in zip(pa, pb))
+                assert diff <= 3, (eff, speed, t, diff)  # ±1 Farbton durch Gleitkomma-Rundung
 
 
 def test_since_is_optional():

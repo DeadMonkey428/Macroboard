@@ -24,6 +24,9 @@ export function wheel(pos: number): RGB {
 const RING = [0, 1, 2, 5, 8, 7, 6, 3];
 const NEVER = 1000;
 const BLACK: RGB = [0, 0, 0];
+const PLASMA_A = (Math.PI * 12) / 96;
+const PLASMA_B = (Math.PI * 9) / 96;
+const PLASMA_C = (Math.PI * 15) / 96;
 
 const scale = (c: RGB | number[], f: number): RGB => [Math.trunc(c[0] * f), Math.trunc(c[1] * f), Math.trunc(c[2] * f)];
 const mix = (a: RGB, b: RGB | number[], f: number): RGB => [
@@ -54,8 +57,9 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
     const shift = Math.trunc(t * speed * 20);
     px = idx.map((i) => wheel((shift - ((i % 3) + Math.floor(i / 3)) * 40) & 255));
   } else if (effect === "comet") {
-    const head = pymod(t * speed * 0.8, 8);
-    const color = wheel(Math.trunc(t * 10) & 255);
+    // Faktoren so, dass bei 192 s ganze Runden enden (Effekt-Uhr läuft im Kreis) – wie firmware/leds.py
+    const head = pymod(t * speed * 0.75, 8);
+    const color = wheel(Math.trunc((t * 28) / 3) & 255);
     px = idx.map(() => scale(color, 0.08));
     RING.forEach((key, k) => {
       const tail = pymod(head - k, 8);
@@ -64,7 +68,8 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
   } else if (effect === "plasma") {
     px = idx.map((i) => {
       const x = i % 3, y = Math.floor(i / 3);
-      const v = Math.sin(x * 0.9 + t * speed * 0.4) + Math.sin(y * 0.9 + t * speed * 0.3) + Math.sin((x + y) * 0.7 + t * speed * 0.5);
+      const v =
+        Math.sin(x * 0.9 + t * speed * PLASMA_A) + Math.sin(y * 0.9 + t * speed * PLASMA_B) + Math.sin((x + y) * 0.7 + t * speed * PLASMA_C);
       return wheel(Math.trunc(((v + 3) / 6) * 255) & 255);
     });
   } else if (effect === "twinkle") {

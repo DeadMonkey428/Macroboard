@@ -6,6 +6,9 @@ import math
 
 RING = (0, 1, 2, 5, 8, 7, 6, 3)  # äußere Tasten im Uhrzeigersinn, für den Kometen
 NEVER = 1000.0                    # "seit dem letzten Druck" für nie gedrückte Tasten
+PLASMA_A = math.pi * 12 / 96
+PLASMA_B = math.pi * 9 / 96
+PLASMA_C = math.pi * 15 / 96
 
 
 def wheel(pos):
@@ -53,8 +56,9 @@ def frame(leds, t, pressed, since=None):
         shift = int(t * speed * 20)
         px = [wheel((shift - (i % 3 + i // 3) * 40) & 255) for i in range(9)]
     elif effect == "comet":
-        head = (t * speed * 0.8) % 8
-        color = wheel(int(t * 10) & 255)
+        # Faktoren so gewählt, dass bei 192 s (Effekt-Uhr läuft im Kreis) ganze Runden enden – kein Sprung
+        head = (t * speed * 0.75) % 8
+        color = wheel(int(t * 28 / 3) & 255)
         px = [_scale(color, 0.08)] * 9  # Mitte glimmt schwach
         for k in range(8):
             tail = (head - k) % 8  # Abstand hinter dem Kopf
@@ -63,8 +67,9 @@ def frame(leds, t, pressed, since=None):
         px = []
         for i in range(9):
             x, y = i % 3, i // 3
-            v = (math.sin(x * 0.9 + t * speed * 0.4) + math.sin(y * 0.9 + t * speed * 0.3)
-                 + math.sin((x + y) * 0.7 + t * speed * 0.5))
+            # Frequenzen = Vielfache von π/96 → nach 192 s ganze Perioden, kein Sprung
+            v = (math.sin(x * 0.9 + t * speed * PLASMA_A) + math.sin(y * 0.9 + t * speed * PLASMA_B)
+                 + math.sin((x + y) * 0.7 + t * speed * PLASMA_C))
             px.append(wheel(int((v + 3) / 6 * 255) & 255))
     elif effect == "twinkle":
         pos = t * speed * 3
