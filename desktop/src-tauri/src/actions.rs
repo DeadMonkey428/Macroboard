@@ -54,13 +54,16 @@ pub fn save(path: &Path, a: &Actions) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// Was gestartet wird – wie ein Doppelklick: Ziel, Parameter unverändert, Arbeitsverzeichnis = Ordner des Ziels.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Launch {
-    Exe { path: String, args: Vec<String> },
-    Shell(String),
+pub struct Launch {
+    pub target: String,
+    pub args: String,
+    pub dir: Option<String>,
 }
 
-/// Leerzeichen trennen, doppelte Anführungszeichen klammern (kein Escape mit `\`).
+/// Leerzeichen trennen, doppelte Anführungszeichen klammern (kein Escape mit `\`). Nur außerhalb Windows nötig.
+#[cfg(not(windows))]
 fn split_args(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -91,64 +94,50 @@ pub fn plan_launch(a: &Action) -> Result<Launch, String> {
     if target.is_empty() {
         return Err("Kein Ziel angegeben.".into());
     }
-    // URL zuerst: https://…/setup.exe soll der Browser öffnen
-    if !target.contains("://") && target.to_ascii_lowercase().ends_with(".exe") {
-        return Ok(Launch::Exe { path: target.into(), args: split_args(&a.args) });
-    }
-    Ok(Launch::Shell(target.into()))
-}
-
-/// Argumente für ShellExecute zu einer Zeile zusammensetzen (mit Leerzeichen → in Anführungszeichen).
-fn join_args(args: &[String]) -> String {
-    args.iter()
-        .map(|a| if a.is_empty() || a.contains(' ') { format!("\"{a}\"") } else { a.clone() })
-        .collect::<Vec<_>>()
-        .join(" ")
+    // Nur echte Pfade (C:\… oder \\server\…) bekommen ein Arbeitsverzeichnis; URLs, ms-settings:, calc.exe nicht
+    let is_path = target.starts_with(r"\\") || target.as_bytes().get(1..3) == Some(br":\".as_slice());
+    let dir = if is_path && !target.contains("://") {
+        Path::new(target).parent().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+    Ok(Launch { target: target.into(), args: a.args.clone(), dir })
 }
 
 /// Wie ein Doppelklick im Explorer: eigenes Fenster, eigene Konsole für Konsolenprogramme.
 /// (Command::spawn würde die Ein-/Ausgabe der App vererben – ein gestartetes python.exe lief dann
 /// ohne Konsole in einer Fehlerschleife.)
 #[cfg(windows)]
-fn shell_execute(file: &str, params: &str) -> Result<(), String> {
+pub fn run(l: &Launch) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (verb, file, params) = (w("open"), w(file), w(params));
+    let (verb, file, params) = (w("open"), w(&l.target), w(&l.args));
+    let dir = l.dir.as_deref().map(w);
+    let dir_ptr = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
     // SAFETY: alle Zeiger zeigen auf nullterminierte UTF-16-Puffer, die bis zum Ende des Aufrufs leben.
-    let r = unsafe {
-        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
-    };
-    if r as isize > 32 { Ok(()) } else { Err(format!("Fehlercode {}", r as isize)) }
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), dir_ptr, SW_SHOWNORMAL) };
+    if r as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Konnte nicht geöffnet werden: {} (Fehlercode {})", l.target, r as isize))
+    }
 }
 
 #[cfg(not(windows))]
-fn shell_execute(file: &str, params: &str) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-    Command::new(file)
-        .args(split_args(params))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
-}
-
 pub fn run(l: &Launch) -> Result<(), String> {
-    match l {
-        Launch::Exe { path, args } => shell_execute(path, &join_args(args))
-            .map_err(|e| format!("Programm konnte nicht gestartet werden: {path} ({e})")),
-        // Windows: alles wie ein Doppelklick (auch ms-settings:, https://, .lnk, Ordner)
-        #[cfg(windows)]
-        Launch::Shell(t) => shell_execute(t, "").map_err(|e| format!("Konnte nicht geöffnet werden: {t} ({e})")),
-        #[cfg(not(windows))]
-        Launch::Shell(t) if t.contains("://") => tauri_plugin_opener::open_url(t, None::<&str>)
-            .map_err(|e| format!("Adresse konnte nicht geöffnet werden: {t} ({e})")),
-        #[cfg(not(windows))]
-        Launch::Shell(t) => tauri_plugin_opener::open_path(t, None::<&str>)
-            .map_err(|e| format!("Konnte nicht geöffnet werden: {t} ({e})")),
+    use std::process::{Command, Stdio};
+    let t = &l.target;
+    if l.args.is_empty() {
+        return if t.contains("://") { tauri_plugin_opener::open_url(t, None::<&str>) } else { tauri_plugin_opener::open_path(t, None::<&str>) }
+            .map_err(|e| format!("Konnte nicht geöffnet werden: {t} ({e})"));
     }
+    let mut c = Command::new(t);
+    c.args(split_args(&l.args)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(d) = &l.dir {
+        c.current_dir(d);
+    }
+    c.spawn().map(drop).map_err(|e| format!("Programm konnte nicht gestartet werden: {t} ({e})"))
 }
 
 #[cfg(test)]
@@ -161,15 +150,6 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mb-actions-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
-    }
-
-    #[test]
-    fn join_args_quotes_spaces() {
-        let a = |v: &[&str]| join_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(a(&[]), "");
-        assert_eq!(a(&["--a", "b c"]), r#"--a "b c""#);
-        assert_eq!(a(&[""]), r#""""#);
-        assert_eq!(a(&[r"C:\Program Files\x"]), r#""C:\Program Files\x""#);
     }
 
     fn act(target: &str, args: &str) -> Action {
@@ -212,18 +192,28 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
-    #[test]
-    fn plan_exe_with_args() {
-        let l = plan_launch(&act(r"C:\X\a.exe", r#"--a "b c""#)).unwrap();
-        assert_eq!(l, Launch::Exe { path: r"C:\X\a.exe".into(), args: vec!["--a".into(), "b c".into()] });
-        let l = plan_launch(&act(r"C:\Program Files\B.EXE", "")).unwrap();
-        assert_eq!(l, Launch::Exe { path: r"C:\Program Files\B.EXE".into(), args: vec![] });
+    fn launch(target: &str, args: &str, dir: Option<&str>) -> Launch {
+        Launch { target: target.into(), args: args.into(), dir: dir.map(Into::into) }
     }
 
     #[test]
-    fn plan_shell_for_lnk_url_folder() {
-        for t in [r"C:\X\Discord.lnk", "https://example.com/setup.exe", r"C:\Users\X\Ordner", r"C:\X\doc.pdf"] {
-            assert_eq!(plan_launch(&act(t, "")).unwrap(), Launch::Shell(t.into()), "{t}");
+    fn plan_passes_args_verbatim_for_every_target() {
+        // auch .bat/.lnk bekommen Parameter; nichts wird zerlegt oder neu zusammengesetzt
+        let args = r#"--a "b c\" -x"#;
+        for t in [r"C:\X\a.exe", r"C:\X\run.bat", r"C:\X\Discord.lnk", r"C:\Program Files\B.EXE"] {
+            assert_eq!(plan_launch(&act(t, args)).unwrap().args, args, "{t}");
+        }
+    }
+
+    #[test]
+    fn plan_working_dir_is_folder_of_path_target() {
+        assert_eq!(plan_launch(&act(r"C:\Tools\port\app.exe", "")).unwrap(), launch(r"C:\Tools\port\app.exe", "", Some(r"C:\Tools\port")));
+        // Freigabe-Stamm behält den Backslash (wie C:\) – für Windows ein gültiges Arbeitsverzeichnis
+        assert_eq!(plan_launch(&act(r"\\nas\share\x.bat", "")).unwrap().dir.as_deref(), Some(r"\\nas\share\"));
+        assert_eq!(plan_launch(&act(r"C:\x.exe", "")).unwrap().dir.as_deref(), Some(r"C:\"));
+        // URLs, Shell-Adressen und bloße Programmnamen: kein Arbeitsverzeichnis
+        for t in ["https://example.com/setup.exe", "ms-settings:", "calc.exe"] {
+            assert_eq!(plan_launch(&act(t, "")).unwrap(), launch(t, "", None), "{t}");
         }
     }
 
