@@ -107,6 +107,11 @@ impl Shared {
         self.rescan.store(true, Ordering::SeqCst);
     }
 
+    fn report_error(&self, app: &AppHandle, msg: String) {
+        eprintln!("MacroBoard Fehler: {msg}");
+        let _ = app.emit("error", msg);
+    }
+
     /// Beim Beenden: offene Änderung sofort dauerhaft speichern (max. 1,5 s warten).
     pub fn flush(&self) {
         if self.autosave.lock().unwrap().flush() == Some(Out::Save)
@@ -239,12 +244,27 @@ impl Shared {
                         self.send_config(false);
                     }
                     Out::Save => {
-                        let Some(rx) = self.send_config(true) else { continue };
-                        if let Ok(Ok(_)) = rx.recv_timeout(Duration::from_secs(2))
-                            && !self.autosave.lock().unwrap().is_dirty()
-                        {
-                            self.state.lock().unwrap().dirty = false;
-                            self.emit_state(&app);
+                        let reply = match self.send_config(true) {
+                            Some(rx) => rx.recv_timeout(Duration::from_secs(2)).unwrap_or(Err(BoardError::Timeout)),
+                            None => Err(BoardError::Lost("nicht verbunden".into())),
+                        };
+                        match reply {
+                            Ok(_) => {
+                                let mut a = self.autosave.lock().unwrap();
+                                a.saved();
+                                if !a.is_dirty() {
+                                    drop(a);
+                                    self.state.lock().unwrap().dirty = false;
+                                    self.emit_state(&app);
+                                }
+                            }
+                            // Board lehnt die Config ab: melden, nicht endlos wiederholen (bleibt „ungespeichert“)
+                            Err(BoardError::Board(msg)) => {
+                                self.autosave.lock().unwrap().saved();
+                                self.report_error(&app, format!("Board hat die Einstellungen abgelehnt: {msg}"));
+                            }
+                            // Timeout/getrennt: später erneut versuchen
+                            Err(_) => self.autosave.lock().unwrap().save_failed(self.now()),
                         }
                     }
                 }

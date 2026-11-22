@@ -13,6 +13,7 @@ pub enum Out {
 pub struct Autosave {
     preview_pending: bool,
     dirty: bool,
+    in_flight: bool,
     last_change: u64,
     last_preview: Option<u64>,
 }
@@ -41,25 +42,76 @@ impl Autosave {
         }
         if self.dirty && now_ms.saturating_sub(self.last_change) >= SAVE_AFTER_MS {
             self.dirty = false;
+            self.in_flight = true; // erst `saved()` bestätigt
             out.push(Out::Save);
         }
         out
     }
 
+    /// Board hat das Speichern bestätigt.
+    pub fn saved(&mut self) {
+        self.in_flight = false;
+    }
+
+    /// Speichern fehlgeschlagen (Fehler, Timeout, getrennt): nach SAVE_AFTER_MS erneut versuchen.
+    pub fn save_failed(&mut self, now_ms: u64) {
+        self.in_flight = false;
+        self.dirty = true;
+        self.last_change = now_ms;
+    }
+
     /// On exit: the save carries the latest config, so a pending preview is dropped too.
     pub fn flush(&mut self) -> Option<Out> {
         self.preview_pending = false;
-        std::mem::take(&mut self.dirty).then_some(Out::Save)
+        let unsaved = std::mem::take(&mut self.dirty) | std::mem::take(&mut self.in_flight);
+        unsaved.then_some(Out::Save)
     }
 
+    /// Gibt es eine Änderung, die das Board noch nicht bestätigt gespeichert hat?
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.in_flight
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_save_is_retried_and_stays_unsaved() {
+        let mut a = Autosave::new();
+        a.changed(0);
+        a.poll(0);
+        assert_eq!(a.poll(2000), vec![Out::Save]);
+        assert!(a.is_dirty(), "unterwegs = noch nicht gespeichert");
+        a.save_failed(2100);
+        assert!(a.is_dirty());
+        assert_eq!(a.poll(4099), vec![]);
+        assert_eq!(a.poll(4100), vec![Out::Save]); // erneut versucht
+        a.saved();
+        assert!(!a.is_dirty());
+        assert_eq!(a.poll(9000), vec![]);
+    }
+
+    #[test]
+    fn flush_saves_when_save_is_in_flight() {
+        let mut a = Autosave::new();
+        a.changed(0);
+        a.poll(2000); // Save unterwegs, Antwort noch nicht da
+        assert_eq!(a.flush(), Some(Out::Save));
+        assert!(!a.is_dirty());
+    }
+
+    #[test]
+    fn change_during_flight_keeps_dirty_after_saved() {
+        let mut a = Autosave::new();
+        a.changed(0);
+        a.poll(2000); // Save unterwegs
+        a.changed(2050); // neue Änderung, bevor die Antwort kam
+        a.saved(); // Antwort auf den alten Save
+        assert!(a.is_dirty());
+        assert_eq!(a.poll(4050), vec![Out::Preview, Out::Save]);
+    }
 
     #[test]
     fn single_change_previews_then_saves() {
