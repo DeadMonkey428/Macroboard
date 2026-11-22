@@ -3,10 +3,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { writable } from "svelte/store";
 import { keyFace } from "./labels";
-import { iconFor, loadImage } from "./icons";
-import { renderFace, toBase64 } from "./oled";
+import { iconFor } from "./icons";
+import { toBase64 } from "./oled";
 import type { AppState } from "./store";
-import { normalizeDoc, type OledDoc } from "./oledDoc";
+import { autoDoc, normalizeDoc, type OledDoc } from "./oledDoc";
 import { finish, renderBase } from "./oledRender";
 
 /** Zuletzt erzeugtes Bild je Taste – für die Vorschau im Board-Abbild. */
@@ -30,14 +30,13 @@ export async function syncOled(s: AppState | null, layout?: Map<string, string>)
       oledPreview.update((p) => ({ ...p, [key]: finish(base, doc).pages }));
       continue;
     }
-    const shown = keyFace(entry, action, layout);
-    const face = entry.type === "none" ? { icon: "", text: String(key + 1) } : shown; // wie die Firmware ohne Icon
+    const face = keyFace(entry, action, layout);
     const fingerprint = JSON.stringify({ entry, action, face });
     if (sent.get(key) === fingerprint) continue;
     sent.set(key, fingerprint);
-    const url = entry.type === "host" ? await iconFor(action?.target) : null;
-    const icon = url ? await loadImage(url).catch(() => face.icon) : face.icon;
-    const bytes = await renderFace({ icon: icon || undefined, text: face.text });
+    const doc = autoDoc(key, entry.type, face.icon, face.text);
+    const base = await renderBase(doc, entry.type === "host" ? await iconFor(action?.target) : null);
+    const bytes = finish(base, doc).pages;
     oledPreview.update((p) => ({ ...p, [key]: bytes }));
     await invoke("set_oled_icon", { key, entry, action: action ?? null, data: toBase64(bytes) });
   }

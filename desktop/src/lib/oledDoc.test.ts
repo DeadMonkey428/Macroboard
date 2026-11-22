@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { PIXELS, applyPaint, bitsToPages, decodePaint, encodePaint, hitElement, normalizeDoc, pagesToBits, invertBits } from "./oledDoc";
+import { PIXELS, applyPaint, autoDoc, bitsToPages, decodePaint, encodePaint, hitElement, normalizeDoc, pagesToBits, invertBits } from "./oledDoc";
 
 describe("normalizeDoc", () => {
   it("füllt fehlende Felder mit Standardwerten und begrenzt Werte", () => {
     const d = normalizeDoc(null);
-    expect(d).toEqual({ icon: null, iconX: 0, iconY: 0, iconSize: 40, text: "", textSize: 11, align: "left", textX: null, textY: null, invert: false, paint: "" });
-    const e = normalizeDoc({ iconSize: 999, textSize: 1, align: "quer" as never, text: "Hi" });
-    expect([e.iconSize, e.textSize, e.align, e.text]).toEqual([40, 8, "left", "Hi"]);
+    expect(d).toEqual({ icon: null, iconX: 0, iconY: 0, iconSize: 40, text: "", textSize: 8, font: "pixel", align: "left", textX: null, textY: null, invert: false, paint: "" });
+    const e = normalizeDoc({ iconSize: 999, textSize: 99, align: "quer" as never, text: "Hi", font: "comic" as never });
+    expect([e.iconSize, e.textSize, e.align, e.text, e.font]).toEqual([40, 24, "left", "Hi", "pixel"]);
+    expect(normalizeDoc({ font: "mono" }).font).toBe("mono");
   });
 });
 
@@ -23,6 +24,14 @@ describe("freie Textposition und Treffer", () => {
     expect(hitElement(doc, text, 5, 5)).toBe("icon");
     expect(hitElement(doc, text, 70, 38)).toBeNull();
     expect(hitElement(normalizeDoc({}), null, 5, 5)).toBeNull(); // kein Icon, kein Text
+  });
+});
+
+describe("autoDoc", () => {
+  it("baut das automatische Bild: Programm-Icon / Emoji links + Pixeltext, ohne Belegung die Tastennummer mittig", () => {
+    expect(autoDoc(6, "host", "🚀", "Discord")).toMatchObject({ icon: { kind: "app" }, text: "Discord", font: "pixel", align: "left" });
+    expect(autoDoc(2, "consumer", "🔊", "Lauter")).toMatchObject({ icon: { kind: "emoji", char: "🔊" }, text: "Lauter" });
+    expect(autoDoc(4, "none", "", "—")).toMatchObject({ icon: null, text: "5", align: "center", textSize: 24 });
   });
 });
 

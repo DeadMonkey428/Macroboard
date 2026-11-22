@@ -5,7 +5,7 @@
   import { keyFace } from "$lib/labels";
   import { iconFor } from "$lib/icons";
   import { H, W, toBase64 } from "$lib/oled";
-  import { PIXELS, decodePaint, encodePaint, hitElement, normalizeDoc, type OledDoc, type Rect } from "$lib/oledDoc";
+  import { PIXELS, autoDoc, decodePaint, encodePaint, hitElement, normalizeDoc, type OledDoc, type Rect } from "$lib/oledDoc";
   import { finish, renderLayout } from "$lib/oledRender";
   import IconPicker from "./IconPicker.svelte";
 
@@ -16,14 +16,12 @@
   const action = $derived($appState?.actions.keys[String(index)]);
   let appIcon: string | null = $state(null);
 
-  /** Startdokument: eigenes Design, sonst aus dem automatischen Bild abgeleitet. */
+  /** Startdokument: eigenes Design, sonst das automatische Bild der Taste. */
   function initialDoc(): OledDoc {
     const custom = $appState?.oled_custom?.[index];
     if (custom) return normalizeDoc(custom as Partial<OledDoc>);
     const face = keyFace(entry, action, $keyLayout);
-    const text = entry.type === "none" ? String(index + 1) : face.text;
-    const icon = entry.type === "host" ? { kind: "app" as const } : face.icon ? { kind: "emoji" as const, char: face.icon } : null;
-    return normalizeDoc({ icon, iconX: 0, iconY: 0, iconSize: 40, text, textSize: 11, align: icon ? "left" : "center" });
+    return autoDoc(index, entry.type, face.icon, face.text);
   }
 
   let doc: OledDoc = $state(initialDoc());
@@ -93,7 +91,7 @@
   }
   function resizeBy(el: "icon" | "text", d: number) {
     if (el === "icon") doc.iconSize = Math.min(40, Math.max(8, doc.iconSize + d));
-    else doc.textSize = Math.min(20, Math.max(8, doc.textSize + d));
+    else doc.textSize = Math.min(24, Math.max(8, doc.textSize + (doc.font === "pixel" ? 8 * Math.sign(d) : d)));
   }
 
   // --- Pixel-Werkzeuge ---
@@ -241,7 +239,17 @@
         <section>
           <h3>Text</h3>
           <textarea rows="2" placeholder="Beschriftung (max. 2 Zeilen)" bind:value={doc.text}></textarea>
-          <label>Schriftgröße <input type="range" min="8" max="20" bind:value={doc.textSize} /></label>
+          <div class="seg">
+            {#each [["pixel", "▦ Pixel"], ["sans", "Sans"], ["mono", "Mono"], ["bold", "Fett"]] as [f, name]}
+              <button class:active={doc.font === f}
+                onclick={() => { doc.font = f as OledDoc["font"]; if (f === "pixel") doc.textSize = Math.max(8, Math.round(doc.textSize / 8) * 8); }}>{name}</button>
+            {/each}
+          </div>
+          <label>
+            Schriftgröße {doc.font === "pixel" ? `(${Math.round(doc.textSize / 8)}×)` : `(${doc.textSize} px)`}
+            <input type="range" min="8" max="24" step={doc.font === "pixel" ? 8 : 1} bind:value={doc.textSize} />
+          </label>
+          {#if doc.font !== "pixel" && doc.textSize < 12}<p class="hint">Unter 12 px ist „Pixel“ meist besser lesbar.</p>{/if}
           <div class="seg">
             <button class:active={doc.align === "left" && doc.textX == null} onclick={() => { doc.align = "left"; doc.textX = null; doc.textY = null; }}>⬅ Links</button>
             <button class:active={doc.align === "center" && doc.textX == null} onclick={() => { doc.align = "center"; doc.textX = null; doc.textY = null; }}>⬌ Mitte</button>
@@ -273,11 +281,11 @@
   footer { border-top: 1px solid var(--border); border-bottom: none; }
   header h2 { margin: 0; font-size: 16px; flex: 1; }
   .spacer { flex: 1; }
-  .body { display: grid; grid-template-columns: auto 1fr; gap: 18px; padding: 18px; overflow-y: auto; }
+  .body { display: grid; grid-template-columns: minmax(0, auto) minmax(260px, 1fr); gap: 18px; padding: 18px; overflow-y: auto; }
   .left { display: flex; flex-direction: column; gap: 10px; }
   canvas.movetool { cursor: default; }
   canvas.grab { cursor: grab; }
-  canvas { width: 576px; height: 320px; cursor: crosshair; border-radius: 6px; box-shadow: 0 0 0 1px #000, 0 0 24px rgba(124, 92, 255, 0.3); touch-action: none; }
+  canvas { width: min(576px, 52vw); aspect-ratio: 72 / 40; height: auto; cursor: crosshair; border-radius: 6px; box-shadow: 0 0 0 1px #000, 0 0 24px rgba(124, 92, 255, 0.3); touch-action: none; }
   .actual { width: 72px; height: 40px; image-rendering: pixelated; border: 1px solid var(--border); }
   .tools, .seg { display: flex; flex-wrap: wrap; gap: 6px; }
   .right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

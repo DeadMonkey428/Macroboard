@@ -3,6 +3,7 @@ import { H, W, ditherToPages } from "./oled";
 import { applyPaint, bitsToPages, decodePaint, invertBits, pagesToBits, type DocIcon, type OledDoc, type Rect } from "./oledDoc";
 import { loadImage } from "./icons";
 import { lucideSvg, svgDataUrl } from "./lucide";
+import { drawPixelText, loadPixelFont, pixelTextSize } from "./pixelfont";
 
 /** Icon des Dokuments als zeichenbare Quelle. appIconUrl = Programm-Icon der Taste (für kind "app"). */
 async function iconSource(icon: DocIcon, size: number, appIconUrl: string | null): Promise<CanvasImageSource | string | null> {
@@ -40,15 +41,23 @@ export async function renderLayout(doc: OledDoc, appIconUrl: string | null): Pro
     ctx.drawImage(src, doc.iconX, doc.iconY, doc.iconSize, doc.iconSize);
   }
 
+  // Icon: gerastert (Dithering bildet Graustufen nach)
+  const rgba = ctx.getImageData(0, 0, W, H).data;
+  const gray = new Uint8ClampedArray(W * H);
+  for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+  const bits = pagesToBits(ditherToPages(gray));
+
+  // Text: immer scharf – Pixelschrift direkt gesetzt, andere Schriften mit harter Schwelle statt Raster
   const lines = doc.text.split("\n").slice(0, 2).filter((l, i) => l || i === 0);
   let textRect: Rect | null = null;
   if (doc.text.trim()) {
-    ctx.font = `bold ${doc.textSize}px "Segoe UI", sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.textAlign = "left";
-    const lh = doc.textSize + 2;
-    const w = Math.ceil(Math.max(...lines.map((l) => ctx.measureText(l).width)));
-    const h = lines.length * lh;
+    const pixel = doc.font === "pixel";
+    const scale = Math.min(3, Math.max(1, Math.round(doc.textSize / 8)));
+    const tctx = pixel ? null : textCanvas(doc);
+    const lh = pixel ? 9 * scale : doc.textSize + 2;
+    const width = (l: string) => (pixel ? pixelTextSize(l, scale).w : Math.ceil(tctx!.measureText(l).width));
+    const w = Math.max(...lines.map(width));
+    const h = pixel ? lines.length * lh - scale : lines.length * lh;
     let x: number, y: number;
     if (doc.textX != null && doc.textY != null) {
       [x, y] = [doc.textX, doc.textY]; // frei verschoben
@@ -58,14 +67,38 @@ export async function renderLayout(doc: OledDoc, appIconUrl: string | null): Pro
       x = doc.align === "center" ? Math.round((W - w) / 2) : doc.align === "right" ? W - 1 - w : left;
       y = Math.round((H - h) / 2);
     }
-    lines.forEach((l, i) => ctx.fillText(l, x, y + i * lh));
+    if (pixel) {
+      const font = await loadPixelFont();
+      lines.forEach((l, i) => drawPixelText(bits, font, l, x, y + i * lh, scale));
+    } else {
+      lines.forEach((l, i) => tctx!.fillText(l, x, y + i * lh));
+      const t = tctx!.getImageData(0, 0, W, H).data;
+      for (let i = 0; i < W * H; i++) if (t[i * 4] >= 128) bits[i] = 1;
+    }
     textRect = { x, y, w, h };
   }
+  return { bits, textRect };
+}
 
-  const rgba = ctx.getImageData(0, 0, W, H).data;
-  const gray = new Uint8ClampedArray(W * H);
-  for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
-  return { bits: pagesToBits(ditherToPages(gray)), textRect };
+const TTF: Record<string, string> = {
+  sans: `bold %spx "Segoe UI", sans-serif`,
+  mono: `bold %spx Consolas, "Cascadia Mono", monospace`,
+  bold: `%spx "Arial Black", "Segoe UI Black", sans-serif`,
+};
+
+/** Eigene Zeichenfläche für Text in einer Systemschrift (ohne Kantenglättung gegen Matsch bei kleiner Größe). */
+function textCanvas(doc: OledDoc): CanvasRenderingContext2D {
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const t = c.getContext("2d", { willReadFrequently: true })!;
+  t.fillStyle = "#000";
+  t.fillRect(0, 0, W, H);
+  t.fillStyle = "#fff";
+  t.font = (TTF[doc.font] ?? TTF.sans).replace("%s", String(doc.textSize));
+  t.textBaseline = "top";
+  t.textAlign = "left";
+  return t;
 }
 
 /** Fertiges Bild: Basis + Pixel-Änderungen + Invertieren → Pixel und Seitenformat. */

@@ -17,7 +17,8 @@ export interface OledDoc {
   iconY: number;
   iconSize: number; // 8–40 px
   text: string;
-  textSize: number; // 8–20 px
+  textSize: number; // 8–24 px (Pixelschrift: 8 = 1×, 16 = 2×, 24 = 3×)
+  font: "pixel" | "sans" | "mono" | "bold";
   align: "left" | "center" | "right";
   /** freie Textposition (oben links); null = automatisch nach `align` */
   textX: number | null;
@@ -38,13 +39,21 @@ export function normalizeDoc(d: Partial<OledDoc> | null | undefined): OledDoc {
     iconY: clamp(x.iconY, -40, H, 0),
     iconSize: clamp(x.iconSize, 8, 40, 40),
     text: typeof x.text === "string" ? x.text : "",
-    textSize: clamp(x.textSize, 8, 20, 11),
+    textSize: clamp(x.textSize, 8, 24, 8),
+    font: x.font === "sans" || x.font === "mono" || x.font === "bold" ? x.font : "pixel",
     align: x.align === "center" || x.align === "right" ? x.align : "left",
     textX: x.textX == null ? null : clamp(x.textX, -40, W, 0),
     textY: x.textY == null ? null : clamp(x.textY, -20, H, 0),
     invert: x.invert === true,
     paint: typeof x.paint === "string" ? x.paint : "",
   };
+}
+
+/** Automatisches Bild einer Taste (ohne eigenes Design): Icon links + Pixeltext; ohne Belegung groß die Nummer. */
+export function autoDoc(key: number, entryType: string, faceIcon: string, faceText: string): OledDoc {
+  if (entryType === "none") return normalizeDoc({ text: String(key + 1), textSize: 24, align: "center" });
+  const icon: DocIcon = entryType === "host" ? { kind: "app" } : faceIcon ? { kind: "emoji", char: faceIcon } : null;
+  return normalizeDoc({ icon, iconSize: icon ? 32 : 40, iconY: 4, text: faceText, align: icon ? "left" : "center" });
 }
 
 export function encodePaint(paint: Uint8Array): string {
