@@ -257,15 +257,17 @@ def poll_serial():
 
 
 def reload_after_reply():
-    """Nach set_oled_slots/commit_files: Antwort rausschicken, dann neu laden (liest settings.toml und
-    main.py neu; boot.py läuft erst nach Ab-/Anstecken wieder)."""
+    """Nach set_oled_slots/commit_files: Antwort rausschicken, dann *echter* Neustart.
+    Nicht supervisor.reload(): beim weichen Neustart läuft boot.py nicht, das Dateisystem ist danach für die
+    Firmware schreibgeschützt → sie hielte sich für im Update-Modus (gelb) und könnte nichts speichern.
+    (Am Prototyp beobachtet.) Der echte Neustart trennt USB kurz; die App verbindet sich von selbst neu."""
     try:
         data_port.flush()
     except Exception:
-        pass  # Antwort geht im Zweifel verloren, neu geladen wird trotzdem
-    time.sleep(0.2)
+        pass  # Antwort geht im Zweifel verloren, neu gestartet wird trotzdem
+    time.sleep(0.3)
     release_all()
-    supervisor.reload()  # bricht das Programm ab; das „except Exception“ der Hauptschleife fängt das nicht
+    microcontroller.reset()
 
 
 pressed = [False] * 9
