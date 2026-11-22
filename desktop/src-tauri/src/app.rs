@@ -3,6 +3,7 @@
 use crate::actions::{self, Action, Actions};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
+use crate::fwupdate;
 use crate::oled::{face_of, OledCache};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -34,6 +35,9 @@ pub struct State {
     pub displays: Vec<u8>,
     /// Board im Update-Modus: Icons werden angezeigt, aber nicht gespeichert
     pub update_mode: bool,
+    /// v4: konfigurierte OLED-Plätze
+    pub oled_slots: Vec<u8>,
+    pub proto: Option<u32>,
 }
 
 pub struct Shared {
@@ -155,6 +159,73 @@ impl Shared {
         }
     }
 
+    /// Anfrage schicken und auf die Antwort warten.
+    fn request(&self, msg: Value, timeout: Duration) -> Result<Value, BoardError> {
+        let rx = self.send(msg).ok_or_else(|| BoardError::Lost("nicht verbunden".into()))?;
+        rx.recv_timeout(timeout).unwrap_or(Err(BoardError::Timeout))
+    }
+
+    /// Nach einem Neustart der Firmware (OLED-Plätze, Update): Zustand per hello auffrischen und Icons abgleichen.
+    fn refresh_after_reload(self: &Arc<Self>, app: &AppHandle) {
+        let (me, app) = (self.clone(), app.clone());
+        thread::spawn(move || {
+            for _ in 0..10 {
+                thread::sleep(Duration::from_millis(1500));
+                let port = me.state.lock().unwrap().port.clone().unwrap_or_default();
+                if let Ok(v) = me.request(json!({"cmd": "hello"}), Duration::from_secs(1))
+                    && let Ok(h) = board::parse_hello(&v, &port)
+                {
+                    me.set_connection(&app, "connected", Some(&h));
+                    me.sync_oled(&app);
+                    return;
+                }
+            }
+        });
+    }
+
+    pub fn set_oled_slots(self: &Arc<Self>, app: &AppHandle, slots: Vec<u8>) -> Result<(), String> {
+        match self.request(json!({"cmd": "set_oled_slots", "slots": slots}), Duration::from_secs(3)) {
+            Ok(_) => {
+                self.refresh_after_reload(app);
+                Ok(())
+            }
+            Err(BoardError::Board(e)) if e == "update_mode" => {
+                Err("Board ist im Update-Modus – erst normal ab- und anstecken.".into())
+            }
+            Err(e) => Err(format!("OLED-Plätze nicht gesetzt: {e:?}")),
+        }
+    }
+
+    /// Firmware aktualisieren: über den Datenkanal (v4, Normalbetrieb) oder aufs Laufwerk (Update-Modus/alt).
+    pub fn update_firmware(self: &Arc<Self>, app: &AppHandle, dir: &std::path::Path) -> Result<String, String> {
+        let (connected, proto, update_mode) = {
+            let s = self.state.lock().unwrap();
+            (s.connection == "connected", s.proto.unwrap_or(0), s.update_mode)
+        };
+        let progress = |done: usize, total: usize| {
+            let _ = app.emit("fw_progress", json!({"done": done, "total": total}));
+        };
+        if connected && proto >= 4 && !update_mode {
+            let files: Vec<(String, Vec<u8>)> = fwupdate::FILES
+                .iter()
+                .filter_map(|f| std::fs::read(dir.join(f)).ok().map(|d| (f.to_string(), d)))
+                .collect();
+            let msgs = fwupdate::plan_upload(&files);
+            for (i, msg) in msgs.iter().enumerate() {
+                progress(i, msgs.len());
+                self.request(msg.clone(), Duration::from_secs(5))
+                    .map_err(|e| format!("Update abgebrochen (nichts ersetzt): {e:?}"))?;
+            }
+            progress(msgs.len(), msgs.len());
+            self.refresh_after_reload(app);
+            return Ok(format!("{} Dateien übertragen – Board startet neu.", files.len()));
+        }
+        let drive = fwupdate::find_circuitpy_drive()
+            .ok_or("Kein beschreibbares CIRCUITPY-Laufwerk. Board abstecken, Taste 1 halten und wieder einstecken.")?;
+        let n = fwupdate::copy_to_drive(dir, &drive, &progress)?;
+        Ok(format!("{n} Dateien nach {drive} kopiert – Board startet neu."))
+    }
+
     pub fn rescan(&self) {
         self.rescan.store(true, Ordering::SeqCst);
     }
@@ -206,6 +277,8 @@ impl Shared {
             s.time_ms_at = hello.map(|h| (h.time_ms, unix_ms()));
             s.displays = hello.map(|h| h.displays.clone()).unwrap_or_default();
             s.update_mode = hello.is_some_and(|h| h.update_mode);
+            s.oled_slots = hello.map(|h| h.oled_slots.clone()).unwrap_or_default();
+            s.proto = hello.map(|h| h.proto);
         }
         self.emit_state(app);
     }
@@ -236,7 +309,7 @@ impl Shared {
                         break;
                     }
                     Err(BoardError::TooOld(_)) => {
-                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0, displays: vec![], update_mode: false };
+                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0, displays: vec![], update_mode: false, oled_slots: vec![] };
                         self.set_connection(&app, "too_old", Some(&h));
                         break;
                     }

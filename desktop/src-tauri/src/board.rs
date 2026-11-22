@@ -25,6 +25,8 @@ pub struct Hello {
     pub displays: Vec<u8>,
     /// v3: Board im Update-Modus (Taste 1 beim Einstecken) – Icons werden nicht gespeichert
     pub update_mode: bool,
+    /// v4: konfigurierte OLED-Plätze (settings.toml); `displays` = davon gefundene
+    pub oled_slots: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -54,6 +56,11 @@ const CIRCUITPYTHON_VID: u16 = 0x239A;
 /// Hello senden; nur ein MacroBoard mit `proto >= 2` wird angenommen.
 pub fn hello(link: &mut dyn Link, port: &str) -> Result<Hello, BoardError> {
     let v = exchange(link, &json!({"cmd": "hello"}), HELLO_TIMEOUT, &mut |_| {})?;
+    parse_hello(&v, port)
+}
+
+/// hello-Antwort auswerten (auch für ein erneutes hello über eine bestehende Verbindung).
+pub fn parse_hello(v: &Value, port: &str) -> Result<Hello, BoardError> {
     if v["device"] != "macroboard" {
         return Err(BoardError::Board("kein MacroBoard".into()));
     }
@@ -70,12 +77,16 @@ pub fn hello(link: &mut dyn Link, port: &str) -> Result<Hello, BoardError> {
         fw: v["fw"].as_str().unwrap_or("").into(),
         proto,
         time_ms: v["time_ms"].as_u64().unwrap_or(0),
-        displays: v["displays"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|k| k.as_u64()).filter(|k| *k <= 8).map(|k| k as u8).collect())
-            .unwrap_or_default(),
+        displays: key_list(&v["displays"]),
+        oled_slots: key_list(&v["oled_slots"]),
         update_mode: v["update_mode"].as_bool().unwrap_or(false),
     })
+}
+
+fn key_list(v: &Value) -> Vec<u8> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(|k| k.as_u64()).filter(|k| *k <= 8).map(|k| k as u8).collect())
+        .unwrap_or_default()
 }
 
 /// Bedient Anfragen und reicht Ereignisse weiter, bis der Port wegfällt.
@@ -380,6 +391,8 @@ mod tests {
         let v3 = r#"{"ok":true,"device":"macroboard","proto":3,"fw":"circuitpython-0.4","keys":9,"time_ms":5,"displays":[0,1,4],"update_mode":true}"#;
         let h = hello(&mut fake(&[], &[&[v3]]), "COM11").unwrap();
         assert_eq!((h.proto, h.displays.clone(), h.update_mode), (3, vec![0, 1, 4], true));
+        let v4 = r#"{"ok":true,"device":"macroboard","proto":4,"fw":"circuitpython-0.5","displays":[0],"oled_slots":[0,1],"update_mode":false}"#;
+        assert_eq!(hello(&mut fake(&[], &[&[v4]]), "COM11").unwrap().oled_slots, vec![0, 1]);
         // v2-Board: keine Displays
         let h = hello(&mut fake(&[], &[&[HELLO2]]), "COM14").unwrap();
         assert_eq!((h.displays.clone(), h.update_mode), (vec![], false));

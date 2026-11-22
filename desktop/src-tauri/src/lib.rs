@@ -2,6 +2,7 @@ mod actions;
 mod app;
 mod autosave;
 mod board;
+mod fwupdate;
 mod oled;
 mod programs;
 
@@ -28,6 +29,28 @@ fn set_config(app: AppHandle, shared: S, config: Value) {
 #[tauri::command]
 fn set_action(app: AppHandle, shared: S, key: u8, action: Option<actions::Action>) -> Result<(), String> {
     shared.set_action(&app, key, action)
+}
+
+#[tauri::command]
+fn set_oled_slots(app: AppHandle, shared: S, slots: Vec<u8>) -> Result<(), String> {
+    shared.set_oled_slots(&app, slots)
+}
+
+fn firmware_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().resource_dir().map(|d| d.join("firmware")).map_err(|e| e.to_string())
+}
+
+/// Mitgelieferte Firmware-Version (aus der gebündelten protocol.py).
+#[tauri::command]
+fn bundled_firmware(app: AppHandle) -> Option<String> {
+    let src = std::fs::read_to_string(firmware_dir(&app).ok()?.join("protocol.py")).ok()?;
+    fwupdate::bundled_version(&src)
+}
+
+#[tauri::command(async)]
+fn update_firmware(app: AppHandle, shared: S) -> Result<String, String> {
+    let dir = firmware_dir(&app)?;
+    shared.inner().clone().update_firmware(&app, &dir)
 }
 
 #[tauri::command]
@@ -101,7 +124,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, set_oled_icon, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, set_oled_icon, set_oled_slots, bundled_firmware, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
