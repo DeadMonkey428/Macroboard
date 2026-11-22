@@ -3,3 +3,8 @@ __pycache__/
 .venv/
 .superpowers/
 .claude/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/build/
+desktop/.svelte-kit/
+desktop/src-tauri/gen/
