@@ -1,8 +1,7 @@
+mod actions;
 #[allow(dead_code)] // ponytail: wired up in a later task
 mod autosave;
-
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-mod actions;
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)

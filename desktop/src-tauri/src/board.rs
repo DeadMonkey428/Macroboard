@@ -1,0 +1,468 @@
+//! Verbindung zum Board: JSON-Zeilenprotokoll v2 (docs/protocol.md) mit Tastenereignissen.
+#![allow(dead_code)] // ponytail: wird erst in Task 6 (app.rs) verdrahtet
+
+use serde_json::{Value, json};
+use std::io;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
+
+pub trait Link: Send {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()>;
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>; // None = Timeout ohne Zeile
+}
+
+pub struct SerialLink {
+    port: Box<dyn serialport::SerialPort>,
+    buf: Vec<u8>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Hello {
+    pub port: String,
+    pub fw: String,
+    pub proto: u32,
+    pub time_ms: u64,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum BoardError {
+    Board(String),
+    Timeout,
+    Lost(String),
+    TooOld(u32),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Key { key: u8, down: bool },
+}
+
+pub struct Request {
+    pub msg: Value,
+    pub reply: Sender<Result<Value, BoardError>>,
+}
+
+const HELLO_TIMEOUT: Duration = Duration::from_millis(500); // docs/protocol.md: ~500 ms pro Port
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+const MAX_LINE: usize = 4096; // Protokoll: höchstens 2048 Bytes pro Zeile
+const CIRCUITPYTHON_VID: u16 = 0x239A;
+
+/// Hello senden; nur ein MacroBoard mit `proto >= 2` wird angenommen.
+pub fn hello(link: &mut dyn Link, port: &str) -> Result<Hello, BoardError> {
+    let v = exchange(link, &json!({"cmd": "hello"}), HELLO_TIMEOUT, &mut |_| {})?;
+    if v["device"] != "macroboard" {
+        return Err(BoardError::Board("kein MacroBoard".into()));
+    }
+    // fehlendes proto = vor v1 bzw. unbekannt → 0, also zu alt
+    let proto = v["proto"]
+        .as_u64()
+        .and_then(|p| u32::try_from(p).ok())
+        .unwrap_or(0);
+    if proto < 2 {
+        return Err(BoardError::TooOld(proto));
+    }
+    Ok(Hello {
+        port: port.into(),
+        fw: v["fw"].as_str().unwrap_or("").into(),
+        proto,
+        time_ms: v["time_ms"].as_u64().unwrap_or(0),
+    })
+}
+
+/// Bedient Anfragen und reicht Ereignisse weiter, bis der Port wegfällt.
+pub fn serve(
+    link: &mut dyn Link,
+    requests: &Receiver<Request>,
+    on_event: &mut dyn FnMut(Event),
+) -> BoardError {
+    let why = loop {
+        if let Ok(req) = requests.try_recv() {
+            let r = exchange(link, &req.msg, REQUEST_TIMEOUT, on_event);
+            let lost = match &r {
+                Err(BoardError::Lost(e)) => Some(e.clone()),
+                _ => None,
+            };
+            let _ = req.reply.send(r);
+            if let Some(e) = lost {
+                break e;
+            }
+        } else {
+            match link.read_line() {
+                // ponytail: verspätete ok-Zeilen werden hier verworfen; kommt eine erst nach dem
+                // Senden der nächsten Anfrage, gilt sie als deren Antwort (Protokoll hat keine IDs)
+                Ok(Some(line)) => _ = dispatch(&line, on_event),
+                Ok(None) => {}
+                Err(e) => break e.to_string(),
+            }
+        }
+    };
+    // Wartende Anfragen nicht hängen lassen
+    for req in requests.try_iter() {
+        let _ = req.reply.send(Err(BoardError::Lost(why.clone())));
+    }
+    BoardError::Lost(why)
+}
+
+pub struct PortInfo {
+    pub name: String,
+    pub vid: Option<u16>,
+}
+
+/// Nur USB-Ports (Bluetooth-COM-Ports blockieren beim Öffnen); CircuitPython-Boards zuerst.
+pub fn candidates(ports: &[PortInfo], full: bool) -> Vec<String> {
+    let mut usb: Vec<&PortInfo> = ports
+        .iter()
+        .filter(|p| p.vid.is_some_and(|v| full || v == CIRCUITPYTHON_VID))
+        .collect();
+    usb.sort_by_key(|p| p.vid != Some(CIRCUITPYTHON_VID)); // stabil
+    usb.into_iter().map(|p| p.name.clone()).collect()
+}
+
+pub fn needs_full_scan(known: &[String], now: &[String]) -> bool {
+    now.iter().any(|p| !known.contains(p))
+}
+
+fn lost(e: io::Error) -> BoardError {
+    BoardError::Lost(e.to_string())
+}
+
+/// Ereignisse an `on_event`, Antwortzeilen (mit `ok`) zurück, alles andere verwerfen.
+fn dispatch(line: &[u8], on_event: &mut dyn FnMut(Event)) -> Option<Value> {
+    let v: Value = serde_json::from_slice(line).ok()?;
+    if v.get("event").is_some() {
+        let key = v["key"].as_u64().and_then(|k| u8::try_from(k).ok());
+        if let (Some("key"), Some(key), Some(down)) =
+            (v["event"].as_str(), key, v["down"].as_bool())
+        {
+            on_event(Event::Key { key, down });
+        }
+        return None;
+    }
+    v["ok"].is_boolean().then_some(v)
+}
+
+/// Anfrage schreiben und bis zur `ok`-Zeile lesen; Ereignisse dazwischen weiterreichen.
+fn exchange(
+    link: &mut dyn Link,
+    msg: &Value,
+    timeout: Duration,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<Value, BoardError> {
+    let mut data = msg.to_string().into_bytes();
+    data.push(b'\n');
+    link.write_all(&data).map_err(lost)?;
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let Some(line) = link.read_line().map_err(lost)? else {
+            continue;
+        };
+        if let Some(v) = dispatch(&line, on_event) {
+            if v["ok"] == true {
+                return Ok(v);
+            }
+            return Err(BoardError::Board(
+                v["error"].as_str().unwrap_or("Fehler").into(),
+            ));
+        }
+    }
+    Err(BoardError::Timeout)
+}
+
+/// Eine vollständige Zeile (ohne `\n`) aus dem Puffer nehmen; Teilzeilen bleiben liegen,
+/// überlange Reste ohne Zeilenende werden verworfen.
+fn take_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+    if let Some(i) = buf.iter().position(|&b| b == b'\n') {
+        let mut line: Vec<u8> = buf.drain(..=i).collect();
+        line.pop();
+        return Some(line);
+    }
+    if buf.len() > MAX_LINE {
+        buf.clear();
+    }
+    None
+}
+
+impl SerialLink {
+    pub fn open(name: &str) -> io::Result<SerialLink> {
+        let mut port = serialport::new(name, 115_200)
+            .timeout(Duration::from_millis(50))
+            .open()?;
+        port.write_data_terminal_ready(true)?;
+        Ok(SerialLink {
+            port,
+            buf: Vec::new(),
+        })
+    }
+}
+
+impl Link for SerialLink {
+    /// serialport hat nur einen Timeout für Lesen und Schreiben (unter Windows je Aufruf 50 ms,
+    /// danach `Ok(0)`/Teilschreiben). Ein Port, der nie liest (REPL-Konsole), würde sonst ewig
+    /// blockieren bzw. `std::io::Write::write_all` bräche nach 50 ms mit `WriteZero` ab:
+    /// darum eigene Schleife mit Gesamtfrist 500 ms.
+    fn write_all(&mut self, mut data: &[u8]) -> io::Result<()> {
+        let deadline = Instant::now() + WRITE_TIMEOUT;
+        while !data.is_empty() {
+            match self.port.write(data) {
+                Ok(n) => data = &data[n..],
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e),
+            }
+            if !data.is_empty() && Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Schreiben blockiert",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if let Some(line) = take_line(&mut self.buf) {
+            return Ok(Some(line));
+        }
+        let mut chunk = [0u8; 1024];
+        match self.port.read(&mut chunk) {
+            Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+            Err(e) => return Err(e),
+        }
+        Ok(take_line(&mut self.buf))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::mpsc::channel;
+
+    /// Jede Schreib-Aktion gibt den nächsten Stapel Antwortzeilen frei; sind alle
+    /// Zeilen gelesen und keine Stapel mehr übrig, meldet `read_line` einen Fehler.
+    struct FakeLink {
+        pending: VecDeque<String>,
+        batches: VecDeque<Vec<String>>,
+        written: Vec<String>,
+        fail_write: bool,
+    }
+
+    fn fake(initial: &[&str], batches: &[&[&str]]) -> FakeLink {
+        let own = |b: &[&str]| b.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        FakeLink {
+            pending: own(initial).into(),
+            batches: batches.iter().map(|b| own(b)).collect(),
+            written: vec![],
+            fail_write: false,
+        }
+    }
+
+    impl Link for FakeLink {
+        fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+            if self.fail_write {
+                return Err(io::Error::other("Schreibfehler"));
+            }
+            self.written.push(String::from_utf8(data.to_vec()).unwrap());
+            if let Some(b) = self.batches.pop_front() {
+                self.pending.extend(b);
+            }
+            Ok(())
+        }
+        fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+            if let Some(l) = self.pending.pop_front() {
+                return Ok(Some(l.into_bytes()));
+            }
+            if self.batches.is_empty() {
+                return Err(io::Error::other("Port weg"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(None)
+        }
+    }
+
+    const HELLO2: &str = r#"{"ok":true,"device":"macroboard","proto":2,"fw":"circuitpython-0.2","keys":9,"time_ms":1234}"#;
+    const EV_DOWN: &str = r#"{"event":"key","key":3,"down":true}"#;
+    const EV_UP: &str = r#"{"event":"key","key":3,"down":false}"#;
+
+    fn run_serve(
+        link: &mut FakeLink,
+        msgs: &[Value],
+    ) -> (BoardError, Vec<Event>, Vec<Result<Value, BoardError>>) {
+        let (tx, rx) = channel();
+        let mut replies = vec![];
+        for m in msgs {
+            let (rtx, rrx) = channel();
+            tx.send(Request {
+                msg: m.clone(),
+                reply: rtx,
+            })
+            .unwrap();
+            replies.push(rrx);
+        }
+        let mut events = vec![];
+        let err = serve(link, &rx, &mut |e| events.push(e));
+        let replies = replies
+            .iter()
+            .map(|r| r.try_recv().expect("keine Antwort"))
+            .collect();
+        (err, events, replies)
+    }
+
+    #[test]
+    fn hello_v2_ok() {
+        let mut link = fake(&[], &[&[HELLO2]]);
+        let h = hello(&mut link, "COM14").unwrap();
+        assert_eq!(
+            (h.port.as_str(), h.fw.as_str(), h.proto, h.time_ms),
+            ("COM14", "circuitpython-0.2", 2, 1234)
+        );
+        assert_eq!(link.written, vec!["{\"cmd\":\"hello\"}\n"]);
+    }
+
+    #[test]
+    fn hello_v1_too_old() {
+        let v1 = r#"{"ok":true,"device":"macroboard","proto":1,"fw":"circuitpython-0.1","keys":9}"#;
+        assert_eq!(
+            hello(&mut fake(&[], &[&[v1]]), "COM14").unwrap_err(),
+            BoardError::TooOld(1)
+        );
+        let no_proto = r#"{"ok":true,"device":"macroboard"}"#;
+        assert_eq!(
+            hello(&mut fake(&[], &[&[no_proto]]), "COM14").unwrap_err(),
+            BoardError::TooOld(0)
+        );
+    }
+
+    #[test]
+    fn hello_skips_noise_and_rejects_other_devices() {
+        let mut link = fake(
+            &[],
+            &[&["Traceback (most recent call last):", EV_DOWN, HELLO2]],
+        );
+        assert_eq!(hello(&mut link, "COM14").unwrap().proto, 2);
+        let other = r#"{"ok":true,"device":"toaster","proto":2}"#;
+        assert!(matches!(
+            hello(&mut fake(&[], &[&[other]]), "COM3"),
+            Err(BoardError::Board(_))
+        ));
+    }
+
+    #[test]
+    fn events_between_request_and_reply() {
+        let mut link = fake(&[], &[&[EV_DOWN, EV_UP, r#"{"ok":true,"config":{}}"#]]);
+        let (err, events, replies) = run_serve(&mut link, &[json!({"cmd":"get_config"})]);
+        assert!(matches!(err, BoardError::Lost(_)));
+        assert_eq!(
+            events,
+            vec![
+                Event::Key { key: 3, down: true },
+                Event::Key {
+                    key: 3,
+                    down: false
+                }
+            ]
+        );
+        assert_eq!(replies, vec![Ok(json!({"ok":true,"config":{}}))]);
+        assert_eq!(link.written, vec!["{\"cmd\":\"get_config\"}\n"]);
+    }
+
+    #[test]
+    fn idle_events_are_forwarded() {
+        let mut link = fake(&[EV_DOWN, "Müll", r#"{"ok":true}"#, EV_UP], &[]);
+        let (err, events, _) = run_serve(&mut link, &[]);
+        assert!(matches!(err, BoardError::Lost(_)));
+        assert_eq!(
+            events,
+            vec![
+                Event::Key { key: 3, down: true },
+                Event::Key {
+                    key: 3,
+                    down: false
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn board_error_reply() {
+        let mut link = fake(&[], &[&[r#"{"ok":false,"error":"ungültige Config"}"#]]);
+        let (_, _, replies) = run_serve(&mut link, &[json!({"cmd":"set_config"})]);
+        assert_eq!(
+            replies,
+            vec![Err(BoardError::Board("ungültige Config".into()))]
+        );
+    }
+
+    #[test]
+    fn request_timeout_keeps_serving() {
+        let mut link = fake(&[], &[&[], &[r#"{"ok":true}"#]]);
+        let (err, _, replies) = run_serve(&mut link, &[json!({"cmd":"a"}), json!({"cmd":"b"})]);
+        assert!(matches!(err, BoardError::Lost(_)));
+        assert_eq!(
+            replies,
+            vec![Err(BoardError::Timeout), Ok(json!({"ok":true}))]
+        );
+    }
+
+    #[test]
+    fn lost_on_read_error() {
+        let mut link = fake(&[], &[]);
+        let msgs = [json!({"cmd":"hello"}), json!({"cmd":"get_config"})];
+        let (err, _, replies) = run_serve(&mut link, &msgs);
+        assert!(matches!(err, BoardError::Lost(_)));
+        assert!(
+            replies
+                .iter()
+                .all(|r| matches!(r, Err(BoardError::Lost(_))))
+        );
+    }
+
+    #[test]
+    fn lost_on_write_error() {
+        let mut link = fake(&[], &[&[r#"{"ok":true}"#]]);
+        link.fail_write = true;
+        let (err, _, replies) = run_serve(&mut link, &[json!({"cmd":"hello"})]);
+        assert!(matches!(err, BoardError::Lost(_)));
+        assert!(matches!(replies[0], Err(BoardError::Lost(_))));
+    }
+
+    #[test]
+    fn candidates_full_and_fast() {
+        let p = |name: &str, vid| PortInfo {
+            name: name.into(),
+            vid,
+        };
+        let ports = [
+            p("COM5", None),
+            p("COM3", Some(0x303A)),
+            p("COM13", Some(0x239A)),
+            p("COM14", Some(0x239A)),
+        ];
+        assert_eq!(candidates(&ports, true), vec!["COM13", "COM14", "COM3"]);
+        assert_eq!(candidates(&ports, false), vec!["COM13", "COM14"]);
+    }
+
+    #[test]
+    fn full_scan_when_port_appears() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(needs_full_scan(&v(&["COM5"]), &v(&["COM5", "COM14"])));
+        assert!(!needs_full_scan(&v(&["COM5"]), &v(&["COM5"])));
+        assert!(!needs_full_scan(&v(&["COM5", "COM14"]), &v(&["COM5"])));
+    }
+
+    #[test]
+    fn take_line_keeps_partial_bytes() {
+        let mut buf = b"{\"a\":1}\n{\"b\"".to_vec();
+        assert_eq!(take_line(&mut buf), Some(b"{\"a\":1}".to_vec()));
+        assert_eq!(take_line(&mut buf), None);
+        assert_eq!(buf, b"{\"b\"");
+        let mut junk = vec![b'x'; 5000]; // ohne Zeilenende über der Grenze: verwerfen
+        assert_eq!(take_line(&mut junk), None);
+        assert!(junk.is_empty());
+    }
+}
