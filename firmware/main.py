@@ -72,6 +72,9 @@ class DirectBus:
     def scan(self):
         return self.i2c.scan()
 
+    def probe(self, address):  # nutzt die eingebaute I2CDevice-Klasse zur Geräteerkennung
+        return self.i2c.probe(address)
+
 
 def show_number(oled, key):
     oled.fill(0)
@@ -130,7 +133,7 @@ try:
     for key, bus in buses:
         try:
             oleds[key] = adafruit_ssd1306.SSD1306_I2C(width=WIDTH, height=HEIGHT, i2c=bus, addr=0x3C)
-        except (ValueError, OSError):
+        except Exception:  # jedes Display-Problem: Platz überspringen, nie den Start verhindern
             try:
                 i2c.unlock()  # falls die Bibliothek die Sperre nach dem Fehler hält
             except Exception:
