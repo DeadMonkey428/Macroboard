@@ -1,7 +1,8 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { appState, keyLayout, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
-  import { CODE_TO_HID, CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
+  import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
+  import { Recorder } from "$lib/recorder";
 
   let { index }: { index: number } = $props();
 
@@ -33,43 +34,53 @@
     if (fits(codes, pick)) setCodes([...codes, pick]);
   }
 
-  // --- Aufnehmen über die physische Tastenposition (KeyboardEvent.code) ---
+  // --- Aufnehmen über die physische Tastenposition (Logik in recorder.ts, getestet) ---
   let recording = $state(false);
   let rec: number[] = $state([]);
-  const down = new Set<string>();
+  let recIndex = 0; // Taste, für die gerade aufgenommen wird (gesetzt in startRecording)
+  const recorder = new Recorder((codes) => updateConfig((c) => (c.keys[recIndex] = { type: "combo", codes })));
 
-  function startRecording() {
-    recording = true;
-    rec = [];
-    down.clear();
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keyup", onKey, true);
-    window.addEventListener("blur", stopRecording);
-  }
-  function stopRecording() {
-    recording = false;
-    window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("keyup", onKey, true);
-    window.removeEventListener("blur", stopRecording);
-    if (rec.length) setCodes(rec);
+  function sync() {
+    recording = recorder.active;
+    rec = recorder.codes;
+    if (!recording) detach();
   }
   function onKey(e: KeyboardEvent) {
-    e.preventDefault(); // auch Esc/Tab/Alt gehören zur Kombination
-    e.stopPropagation();
-    if (e.type === "keydown") {
-      if (e.repeat) return;
-      down.add(e.code);
-      const hid = CODE_TO_HID[e.code];
-      if (hid !== undefined && fits(rec, hid)) rec = [...rec, hid];
-    } else {
-      down.delete(e.code);
-      if (down.size === 0 && rec.length) stopRecording();
+    if (recorder.key(e.type as "keydown" | "keyup", e.code, e.repeat)) {
+      e.preventDefault(); // auch Esc/Tab/Alt gehören zur Kombination
+      e.stopPropagation();
     }
+    sync();
+  }
+  function detach() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+  }
+  function startRecording() {
+    recIndex = index;
+    recorder.start();
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    sync();
+  }
+  function stopRecording() {
+    recorder.stop();
+    sync();
+  }
+  function cancelRecording() {
+    recorder.cancel();
+    sync();
   }
   $effect(() => {
-    index; // Tastenwechsel beendet eine laufende Aufnahme
-    return () => recording && stopRecording();
+    index; // andere Taste gewählt → laufende Aufnahme verwerfen (nie auf die neue Taste schreiben)
+    return cancelRecording;
   });
+
+  /** Reiter wechseln: Aufnahme abbrechen, dann Art setzen. */
+  function choose(e: KeyEntry) {
+    cancelRecording();
+    setEntry(e);
+  }
 
   // --- Programm öffnen ---
   let target = $state("");
@@ -96,10 +107,10 @@
 <section>
   <h3>Taste {index + 1}</h3>
   <div class="seg">
-    <button class:active={entry.type === "combo"} onclick={() => entry.type !== "combo" && startRecording()}>⌨ Kombination</button>
-    <button class:active={entry.type === "consumer"} onclick={() => setEntry({ type: "consumer", code: 233 })}>🔊 Medien</button>
-    <button class:active={entry.type === "host"} onclick={() => setEntry({ type: "host" })}>🚀 Programm</button>
-    <button class:active={entry.type === "none"} onclick={() => setEntry({ type: "none" })}>Nichts</button>
+    <button class:active={recording || entry.type === "combo"} onclick={() => entry.type !== "combo" && !recording && startRecording()}>⌨ Kombination</button>
+    <button class:active={!recording && entry.type === "consumer"} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
+    <button class:active={!recording && entry.type === "host"} onclick={() => choose({ type: "host" })}>🚀 Programm</button>
+    <button class:active={!recording && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
   {#if entry.type === "combo" || recording}
@@ -108,9 +119,16 @@
     </div>
     <div class="row">
       <button class="primary" onclick={recording ? stopRecording : startRecording}>
-        {recording ? "■ Stopp" : "⏺ Aufnehmen"}
+        {recording ? "■ Übernehmen" : "⏺ Aufnehmen"}
       </button>
-      <button onclick={() => setCodes([])}>Leeren</button>
+      {#if recording}
+        <button onclick={cancelRecording}>Abbrechen</button>
+      {:else}
+        <button onclick={() => setCodes([])}>Leeren</button>
+      {/if}
+    </div>
+    <div class="row">
+      {#if recording}<p class="hint">Kombination drücken. Bei Win-Kombinationen fängt Windows das Loslassen manchmal ab – dann „Übernehmen“.</p>{/if}
     </div>
     <p class="hint">Von Hand – für Kombinationen, die Windows abfängt (Win+D, Alt+Tab) und F13–F24:</p>
     <div class="chips">
