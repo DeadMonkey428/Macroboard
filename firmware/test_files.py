@@ -80,7 +80,7 @@ def test_commit_success_with_bak():
     assert read(root, "main.py") == data and read(root, "main.py.bak") == b"alt"
     assert read(root, "lib/neu/x.mpy") == b"lib"
     assert not os.path.exists(os.path.join(root, "lib/neu/x.mpy.bak"))
-    assert sorted(os.listdir(root)) == ["lib", "main.py", "main.py.bak"]
+    assert sorted(os.listdir(root)) == [".update_ok", "lib", "main.py", "main.py.bak"]
 
 
 def test_commit_failure_leaves_everything():
@@ -102,6 +102,22 @@ def test_commit_failure_leaves_everything():
         assert read(root, "main.py") == b"alt" and read(root, "boot.py") == b"altboot"
     w.commit([good, boot])                                         # danach klappt es
     assert read(root, "main.py") == b"neu" and read(root, "boot.py.bak") == b"altboot"
+
+
+def test_success_marker_and_failed_flag():
+    # Grün nach Update: commit legt .update_ok an, die neue Firmware leuchtet beim Start grün und löscht ihn.
+    # Rot bei Fehlern: write/commit setzen `failed`, main.py blinkt rot und setzt es zurück.
+    w, root = writer()
+    assert w.failed is False
+    raises(w.write, "settings.toml", 0, b"x")
+    assert w.failed is True
+    w.failed = False
+    w.write("main.py", 0, b"neu")
+    raises(w.commit, [dict(entry("main.py", b"neu"), crc32=1)])
+    assert w.failed is True and not os.path.exists(os.path.join(root, ".update_ok"))
+    w.failed = False
+    w.commit([entry("main.py", b"neu")])
+    assert w.failed is False and os.path.exists(os.path.join(root, ".update_ok"))
 
 
 def test_not_writable():

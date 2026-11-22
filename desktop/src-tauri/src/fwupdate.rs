@@ -80,6 +80,8 @@ pub fn copy_to_drive(src: &std::path::Path, drive: &str, progress: &dyn Fn(usize
         }
         std::fs::copy(src.join(rel), dst.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
     }
+    // Markierung zuletzt: die neue Firmware leuchtet beim ersten Normalstart grün und löscht sie
+    std::fs::write(dst.join(".update_ok"), b"1").map_err(|e| format!(".update_ok: {e}"))?;
     progress(jobs.len(), jobs.len());
     Ok(jobs.len())
 }
@@ -116,6 +118,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dst.join("main.py")).unwrap(), "neu");
         assert_eq!(std::fs::read(dst.join("lib/adafruit_hid/keyboard.mpy")).unwrap(), vec![1, 2, 3]);
         assert_eq!(std::fs::read_to_string(dst.join("settings.toml")).unwrap(), "MACROBOARD_OLEDS = \"1\"");
+        // Markierung für „grün nach Update“ (neue Firmware löscht sie beim ersten Normalstart)
+        assert!(dst.join(".update_ok").exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

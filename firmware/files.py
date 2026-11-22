@@ -26,11 +26,32 @@ def _size(p):
         return None
 
 
+UPDATE_MARKER = ".update_ok"
+
+
 class FileWriter:
     def __init__(self, root, writable):
         self.root = root.rstrip("/")
         self.writable = writable  # False im Update-Modus (Laufwerk gehört dann Windows)
         self.reload_pending = False  # setzt protocol nach erfolgreichem commit_files
+        self.failed = False  # bei jedem Fehler in write/commit → main.py blinkt rot und setzt zurück
+
+    def write(self, path, offset, data):
+        try:
+            return self._write(path, offset, data)
+        except Exception:
+            self.failed = True
+            raise
+
+    def commit(self, files):
+        try:
+            self._commit(files)
+        except Exception:
+            self.failed = True
+            raise
+        # Markierung: die neue Firmware leuchtet beim ersten Start grün und löscht sie (main.py)
+        with open(self.root + "/" + UPDATE_MARKER, "wb") as f:
+            f.write(b"1")
 
     def _full(self, path):
         return self.root + "/" + check_path(path)
@@ -39,7 +60,7 @@ class FileWriter:
         if not self.writable:
             raise ValueError("update_mode")
 
-    def write(self, path, offset, data):
+    def _write(self, path, offset, data):
         """Hängt data an <path>.new an (offset 0 legt neu an) → neue Größe."""
         self._check_writable()
         new = self._full(path) + ".new"
@@ -63,7 +84,7 @@ class FileWriter:
             f.write(data)
         return offset + len(data)
 
-    def commit(self, files):
+    def _commit(self, files):
         """Prüft alle .new (Größe, CRC32); nur wenn alle stimmen: alt → .bak, .new → Datei."""
         self._check_writable()
         if not isinstance(files, list) or not files:

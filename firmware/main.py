@@ -164,6 +164,18 @@ except (RuntimeError, ValueError, OSError) as e:
     print("OLEDs übersprungen:", e)
 icons = Icons(oleds, slots)
 file_writer = files.FileWriter("/", not UPDATE_MODE)  # Firmware-Update über den Datenkanal
+
+# Rückmeldung per LED: grün = neue Firmware nach Update gestartet, rot = Fehler beim Update.
+# (Farbe, bis clock_ms) – überdeckt den Effekt für ein paar Sekunden.
+GREEN, RED, SIGNAL_MS = (0, 255, 0), (255, 0, 0), 3000
+signal = None
+if not UPDATE_MODE:
+    try:
+        os.remove("/" + files.UPDATE_MARKER)  # existiert nur direkt nach einem Update
+        signal = (GREEN, SIGNAL_MS)
+        print("Update erfolgreich – neue Firmware läuft.")
+    except OSError:
+        pass
 for key, oled in oleds.items():
     data = icons.store.load(key)
     if data:
@@ -222,6 +234,7 @@ lines = protocol.LineBuffer()
 
 
 def poll_serial():
+    global signal
     n = data_port.in_waiting
     if not n:
         return
@@ -236,6 +249,9 @@ def poll_serial():
             if save:
                 store(new)
         data_port.write(resp)
+        if file_writer.failed:  # Update-Übertragung/-Prüfung fehlgeschlagen → rot blinken
+            file_writer.failed = False
+            signal = (RED, clock_ms + SIGNAL_MS)
         if icons.reload_pending or file_writer.reload_pending:
             reload_after_reply()
 
@@ -262,7 +278,7 @@ clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 print("MacroBoard läuft (Protokoll v4).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
-    global last_frame, last_tick, clock_ms
+    global last_frame, last_tick, clock_ms, signal
     now = supervisor.ticks_ms()
     clock_ms += ticks_diff(now, last_tick)
     last_tick = now
@@ -303,7 +319,17 @@ def tick():
 
     if ticks_diff(now, last_frame) >= LED_FRAME_MS:
         last_frame = now
-        if UPDATE_MODE:  # Update-Modus deutlich anzeigen: alle Tasten gelb, langsam pulsierend
+        base = config["leds"]["brightness"] / 255
+        if signal and clock_ms < signal[1]:  # Update-Rückmeldung: grün/rot pulsierend, gut sichtbar
+            f = 0.4 + 0.6 * (1 - abs((clock_ms % 600) - 300) / 300)
+            pixels.brightness = max(base, 0.4)
+            pixels.fill(tuple(int(c * f) for c in signal[0]))
+        elif signal:
+            signal = None
+            pixels.brightness = base
+        if signal:
+            pass
+        elif UPDATE_MODE:  # Update-Modus deutlich anzeigen: alle Tasten gelb, langsam pulsierend
             f = 0.2 + 0.8 * (1 - abs((clock_ms % 2000) - 1000) / 1000)
             pixels.fill((int(255 * f), int(160 * f), 0))
         else:
