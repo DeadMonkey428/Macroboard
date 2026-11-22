@@ -217,3 +217,15 @@ def test_discard_reloads_led_panel():
 
 def test_led_panel_disabled_without_board():
     assert not MainWindow(finder=lambda: None).leds_panel.isEnabled()
+
+
+def test_closing_dialog_while_recording_releases_keyboard(monkeypatch):
+    monkeypatch.setattr("sys.platform", "win32")
+    d = KeyDialog(NONE)
+    d.start_recording()
+    key(d, QEvent.KeyPress, 0x1D)
+    key(d, QEvent.KeyPress, 0x1E)   # A – noch gehalten, als OK geklickt wird
+    d.done(1)
+    assert not d.recording
+    assert not key(d, QEvent.KeyPress, 0x1E)  # Filter weg: Tastatur gehört wieder der App
+    assert d.result_entry() == {"type": "combo", "codes": [224, 4]}  # bis dahin Aufgenommenes bleibt

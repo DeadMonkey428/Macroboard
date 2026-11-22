@@ -13,7 +13,8 @@ class FakeSerial:
     instances = {}
     replies = {}
 
-    def __init__(self, port, baudrate=115200, timeout=None, fail_write=False):
+    def __init__(self, port, baudrate=115200, timeout=None, write_timeout=None):
+        self.write_timeout = write_timeout
         if FakeSerial.replies.get(port) == "fail_open":
             raise serial.SerialException("weg")
         self.port, self.timeout, self.written, self.closed = port, timeout, [], False
@@ -25,6 +26,10 @@ class FakeSerial:
         pass
 
     def write(self, data):
+        if FakeSerial.replies.get(self.port) == "blocked" and self.write_timeout is None:
+            raise AssertionError("write ohne write_timeout würde hier ewig blockieren")
+        if FakeSerial.replies.get(self.port) == "blocked":
+            raise serial.SerialTimeoutException("Write timeout")
         if self.fail_write:
             raise serial.SerialException("abgesteckt")
         self.written.append(data)
@@ -107,3 +112,10 @@ def test_candidate_ports_usb_only_board_first():
     infos = [P(device="COM5", vid=None), P(device="COM3", vid=0x303A),
              P(device="COM13", vid=0x239A), P(device="COM7", vid=None), P(device="COM14", vid=0x239A)]
     assert candidate_ports(infos) == ["COM13", "COM14", "COM3"]
+
+
+def test_blocked_port_does_not_hang_search():
+    # REPL-Konsole mit vollem Empfangspuffer: Schreiben blockiert -> muss per Timeout übersprungen werden
+    FakeSerial.replies.update({"COM13": "blocked", "COM14": [json.dumps(HELLO).encode() + b"\n"]})
+    c = find_board(serial_factory=FakeSerial, ports=["COM13", "COM14"])
+    assert c is not None and c.port == "COM14"

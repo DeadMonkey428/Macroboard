@@ -120,6 +120,7 @@ power_led.value = False
 data_port = usb_cdc.data  # None, wenn boot.py seit dem letzten Reset nicht lief
 if data_port is not None:
     data_port.timeout = 0
+    data_port.write_timeout = 0.1  # nie lange blockieren, wenn am PC niemand liest
 lines = protocol.LineBuffer()
 
 
@@ -146,7 +147,8 @@ last_frame = 0
 
 print("MacroBoard läuft (Protokoll v1).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
-while True:
+def tick():
+    global last_frame
     now = supervisor.ticks_ms()
 
     if data_port is not None:
@@ -179,4 +181,22 @@ while True:
         pixels[:] = frame(config["leds"], (now % EFFECT_WRAP_MS) / 1000, pressed)
         pixels.show()
 
+
+
+def release_all():
+    try:
+        keyboard.release_all()
+        consumer.release()
+    except Exception:
+        pass
+
+
+# ponytail: ein Fehler (z. B. „USB busy“ bei schlafendem PC, wackliges OLED) darf das Board
+# nie lahmlegen – melden, alle Tasten loslassen, weiterlaufen.
+while True:
+    try:
+        tick()
+    except Exception as e:
+        print("Fehler in der Hauptschleife:", repr(e))
+        release_all()
     time.sleep(0.001)

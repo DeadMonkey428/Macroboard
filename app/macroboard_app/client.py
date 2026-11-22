@@ -17,7 +17,8 @@ class BoardClient:
     def __init__(self, port, serial_factory=serial.Serial, timeout=1.0):
         self.port = port
         try:
-            self._ser = serial_factory(port, baudrate=115200, timeout=timeout)
+            # write_timeout: ein Port, der nicht liest (z. B. volle REPL-Konsole), darf nie blockieren
+            self._ser = serial_factory(port, baudrate=115200, timeout=timeout, write_timeout=timeout)
         except (serial.SerialException, OSError) as e:
             raise ConnectionLost(str(e)) from e
 

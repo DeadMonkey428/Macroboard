@@ -1,7 +1,8 @@
 """Prüft eine MacroBoard-Firmware gegen docs/protocol.md.
 
     python tools/check_protocol.py [--port COM14]
-    python tools/check_protocol.py --persist-check   (nach Ab-/Anstecken)
+    python tools/check_protocol.py --persist          (Markierung speichern)
+    python tools/check_protocol.py --persist-check    (nach Ab-/Anstecken: prüfen + Original zurück)
 """
 import argparse
 import copy
@@ -55,8 +56,6 @@ def run(c):
 
     orig = c.get_config()
     check("get_config", len(orig.get("keys", [])) == 9 and isinstance(orig.get("leds"), dict), orig)
-    with open(BACKUP, "w") as f:
-        json.dump(orig, f)
     try:
         _checks(c, orig)
     except BaseException:
@@ -105,10 +104,20 @@ def _checks(c, orig):
     expect_error(c, "zu lange Zeile (3000 Bytes)", raw=b"x" * 3000 + b"\n")
     check("nach Fehlern Config unverändert", c.get_config()["leds"] == leds)
 
+    c.set_config(orig, save=True)
+    check("set_config save:true, Original wiederhergestellt", c.get_config() == orig)
+
+
+def persist_prepare(c):
+    """Markierung dauerhaft speichern; Original nur sichern, wenn noch keine Sicherung da ist."""
+    orig = c.get_config()
+    if not os.path.exists(BACKUP):
+        with open(BACKUP, "w") as f:
+            json.dump(orig, f)
     marked = copy.deepcopy(orig)
     marked["keys"][8] = MARKER
     c.set_config(marked, save=True)
-    check("set_config save:true", c.get_config() == marked)
+    check("Markierung gespeichert", c.get_config() == marked)
     print("\nTaste 9 ist jetzt F13 (Markierung). Board ab- und wieder anstecken, dann:\n"
           "    python tools/check_protocol.py --persist-check")
 
@@ -126,11 +135,16 @@ def persist_check(c):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port")
-    ap.add_argument("--persist-check", action="store_true")
+    ap.add_argument("--persist", action="store_true", help="Schritt 1 der Persistenzprüfung")
+    ap.add_argument("--persist-check", action="store_true", help="Schritt 2, nach Ab-/Anstecken")
     a = ap.parse_args()
-    c = connect(a.port)
     try:
-        (persist_check if a.persist_check else run)(c)
+        c = connect(a.port)
+    except ConnectionLost as e:
+        print("FEHLER  Port %s: %s" % (a.port, e))
+        sys.exit(1)
+    try:
+        (persist_check if a.persist_check else persist_prepare if a.persist else run)(c)
     except (BoardError, ConnectionLost) as e:
         check("Ablauf", False, e)
     finally:

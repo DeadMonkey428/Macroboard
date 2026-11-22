@@ -146,8 +146,15 @@ class KeyDialog(QDialog):
         self.recording = False
         self._record_btn.setText("Aufnehmen")
         QApplication.instance().removeEventFilter(self)
-        self._codes = self._rec
+        if self._rec:
+            self._codes = self._rec
         self._refresh()
+
+    def done(self, result):
+        # OK/Abbrechen mit der Maus während der Aufnahme: Filter muss weg, sonst schluckt er alle Tasten der App
+        if self.recording:
+            self._stop_recording()
+        super().done(result)
 
     def eventFilter(self, obj, ev):
         if not self.recording or ev.type() not in (QEvent.KeyPress, QEvent.KeyRelease):
@@ -402,6 +409,7 @@ class MainWindow(QMainWindow):
         d = KeyDialog(self.config["keys"][i], self)
         if d.exec():
             self.set_key(i, d.result_entry())
+        d.deleteLater()
 
     def save_to_board(self):
         if self._call(self.client and self.client.set_config, self.config, True) is not _FAILED:
