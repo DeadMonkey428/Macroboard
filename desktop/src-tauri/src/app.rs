@@ -38,6 +38,8 @@ pub struct State {
     /// v4: konfigurierte OLED-Plätze
     pub oled_slots: Vec<u8>,
     pub proto: Option<u32>,
+    /// Eigene OLED-Designs (Editor-Dokumente) je Taste
+    pub oled_custom: std::collections::BTreeMap<u8, Value>,
 }
 
 pub struct Shared {
@@ -59,12 +61,14 @@ impl Shared {
     pub fn new(actions_path: PathBuf) -> Arc<Self> {
         let actions = actions::load(&actions_path);
         let oled_path = actions_path.with_file_name("oled_icons.json");
+        let oled = OledCache::load(&oled_path);
+        let oled_custom = oled.custom_docs();
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, ..Default::default() }),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
             actions_path,
-            oled: Mutex::new(OledCache::load(&oled_path)),
+            oled: Mutex::new(oled),
             oled_path,
             rescan: AtomicBool::new(true),
             started: Instant::now(),
@@ -128,6 +132,22 @@ impl Shared {
                 eprintln!("oled_icons.json nicht gespeichert: {e}");
             }
         }
+        let (me, app) = (self.clone(), app.clone());
+        thread::spawn(move || me.sync_oled(&app));
+    }
+
+    /// Eigenes Design aus dem OLED-Editor speichern (`None` = zurück auf automatisch) und ans Board schicken.
+    pub fn set_oled_custom(self: &Arc<Self>, app: &AppHandle, key: u8, design: Option<(Value, String)>) {
+        let docs = {
+            let mut c = self.oled.lock().unwrap();
+            c.set_custom(key, design);
+            if let Err(e) = c.save(&self.oled_path) {
+                eprintln!("oled_icons.json nicht gespeichert: {e}");
+            }
+            c.custom_docs()
+        };
+        self.state.lock().unwrap().oled_custom = docs;
+        self.emit_state(app);
         let (me, app) = (self.clone(), app.clone());
         thread::spawn(move || me.sync_oled(&app));
     }

@@ -15,8 +15,18 @@ pub struct Cached {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Custom {
+    /// Editor-Dokument (OledDoc der Oberfläche), damit sich das Design später weiter bearbeiten lässt
+    pub doc: Value,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OledCache {
     pub keys: BTreeMap<String, Cached>,
+    /// Eigene Designs aus dem OLED-Editor – haben Vorrang und gelten unabhängig von der Belegung
+    #[serde(default)]
+    pub custom: BTreeMap<String, Custom>,
 }
 
 /// Kanonisches JSON (Schlüssel sortiert, ohne Leerzeichen) – unabhängig von der Reihenfolge, in der
@@ -61,12 +71,28 @@ impl OledCache {
         self.keys.insert(key.to_string(), Cached { face, data });
     }
 
+    /// Eigenes Design setzen (`Some((doc, data))`) oder entfernen (`None` = zurück auf automatisch).
+    pub fn set_custom(&mut self, key: u8, design: Option<(Value, String)>) {
+        match design {
+            Some((doc, data)) => self.custom.insert(key.to_string(), Custom { doc, data }),
+            None => self.custom.remove(&key.to_string()),
+        };
+    }
+
+    /// Editor-Dokumente je Taste (für die Oberfläche).
+    pub fn custom_docs(&self) -> BTreeMap<u8, Value> {
+        self.custom.iter().filter_map(|(k, c)| Some((k.parse().ok()?, c.doc.clone()))).collect()
+    }
+
     /// Was ans Board geht: je Taste mit Display `Some(data)` (set_icon) oder `None` (clear_icon).
     pub fn plan(&self, displays: &[u8], config: &Value, actions: &Actions) -> Vec<(u8, Option<String>)> {
         displays
             .iter()
             .filter(|&&k| k <= 8)
             .map(|&k| {
+                if let Some(c) = self.custom.get(&k.to_string()) {
+                    return (k, Some(c.data.clone()));
+                }
                 let entry = config["keys"].get(k as usize).cloned().unwrap_or(Value::Null);
                 let face = face_of(&entry, actions.keys.get(&k.to_string()));
                 let data = self.keys.get(&k.to_string()).filter(|c| c.face == face).map(|c| c.data.clone());
@@ -108,6 +134,21 @@ mod tests {
         c.set(7, face_of(&config["keys"][7], None), "CCC".into()); // Taste ohne Display
         let plan = c.plan(&[0, 1, 2], &config, &actions);
         assert_eq!(plan, vec![(0, Some("AAA".into())), (1, None), (2, None)]);
+    }
+
+    #[test]
+    fn custom_design_wins_regardless_of_assignment() {
+        let config = json!({"keys": [{"type":"none"}, {"type":"none"}, {"type":"none"}, {"type":"none"},
+            {"type":"none"}, {"type":"none"}, {"type":"none"}, {"type":"none"}, {"type":"none"}]});
+        let mut c = OledCache::default();
+        c.set(0, face_of(&config["keys"][0], None), "AUTO".into());
+        c.set_custom(0, Some((json!({"text": "Hi"}), "EIGEN".into())));
+        c.set_custom(1, Some((json!({"text": "Zwei"}), "ZWEI".into())));
+        assert_eq!(c.plan(&[0, 1, 2], &config, &Actions::default()),
+            vec![(0, Some("EIGEN".into())), (1, Some("ZWEI".into())), (2, None)]);
+        assert_eq!(c.custom_docs().get(&1), Some(&json!({"text": "Zwei"})));
+        c.set_custom(0, None); // zurück auf automatisch
+        assert_eq!(c.plan(&[0], &config, &Actions::default()), vec![(0, Some("AUTO".into()))]);
     }
 
     #[test]
