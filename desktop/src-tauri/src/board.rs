@@ -182,12 +182,32 @@ fn take_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
     None
 }
 
+/// Liest und verwirft Zeilen, bis eine Leseperiode (Port-Timeout) still bleibt. Gibt die Anzahl zurück.
+/// Nach `hello` aufrufen: Reste früherer Sitzungen dürfen nicht als Antwort auf die nächste Anfrage gelten
+/// (das Protokoll hat keine Anfrage-IDs).
+pub fn drain(link: &mut dyn Link) -> io::Result<usize> {
+    let mut n = 0;
+    while link.read_line()?.is_some() {
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Nur eine vollständige Config aus einer `get_config`-Antwort übernehmen – eine verspätete fremde
+/// Antwort (`{"ok":true}`, hello …) darf die Config nie auf „nichts“ setzen.
+pub fn config_from_reply(reply: &Value) -> Option<Value> {
+    let c = reply.get("config")?;
+    let keys_ok = c.get("keys").and_then(Value::as_array).is_some_and(|k| k.len() == 9);
+    (keys_ok && c.get("leds").is_some_and(Value::is_object)).then(|| c.clone())
+}
+
 impl SerialLink {
     pub fn open(name: &str) -> io::Result<SerialLink> {
         let mut port = serialport::new(name, 115_200)
             .timeout(Duration::from_millis(50))
             .open()?;
         port.write_data_terminal_ready(true)?;
+        let _ = port.clear(serialport::ClearBuffer::All); // Reste aus dem Treiberpuffer verwerfen
         Ok(SerialLink {
             port,
             buf: Vec::new(),
@@ -281,6 +301,29 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
             Ok(None)
+        }
+    }
+
+    #[test]
+    fn drain_discards_stale_lines_until_quiet() {
+        // Reste einer früheren Sitzung (z. B. Antwort auf ein vorheriges hello) dürfen nicht als Antwort gelten
+        let mut link = fake(&[r#"{"ok":true}"#, EV_DOWN], &[&[]]);
+        assert_eq!(drain(&mut link).unwrap(), 2);
+        assert!(link.pending.is_empty());
+    }
+
+    #[test]
+    fn config_from_reply_accepts_only_real_configs() {
+        let keys: Vec<Value> = (0..9).map(|_| serde_json::json!({"type": "none"})).collect();
+        let good = serde_json::json!({"ok": true, "config": {"keys": keys, "leds": {"effect": "off"}}});
+        assert_eq!(config_from_reply(&good), Some(good["config"].clone()));
+        for bad in [
+            serde_json::json!({"ok": true}),                                  // fremde Antwort (z. B. auf set_config)
+            serde_json::json!({"ok": true, "config": null}),
+            serde_json::json!({"ok": true, "config": {"keys": [], "leds": {}}}),
+            serde_json::json!({"ok": true, "device": "macroboard"}),          // verspätetes hello
+        ] {
+            assert_eq!(config_from_reply(&bad), None, "{bad}");
         }
     }
 

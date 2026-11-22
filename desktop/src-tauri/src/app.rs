@@ -197,6 +197,7 @@ impl Shared {
 
     fn run_connected(self: &Arc<Self>, app: &AppHandle, link: &mut board::SerialLink, hello: board::Hello) {
         eprintln!("MacroBoard verbunden: {} {}", hello.port, hello.fw);
+        let _ = board::drain(link); // liegengebliebene Antworten dürfen nicht als Antwort auf get_config gelten
         let (tx, rx) = mpsc::channel::<Request>();
         *self.requests.lock().unwrap() = Some(tx);
         self.set_connection(app, "connected", Some(&hello));
@@ -206,14 +207,22 @@ impl Shared {
         let dirty = self.state.lock().unwrap().dirty;
         if dirty {
             self.autosave.lock().unwrap().changed(self.now());
-        } else if let Some(reply) = self.send(json!({"cmd": "get_config"})) {
+        } else {
             let (me, app2) = (self.clone(), app.clone());
-            // ponytail: Antwort kommt erst, wenn serve() läuft – kurzer Warte-Thread statt eigener Logik in serve()
+            // ponytail: Antwort kommt erst, wenn serve() läuft – kurzer Warte-Thread statt eigener Logik in serve().
+            // Nur eine echte Config übernehmen, sonst bis zu 3× neu fragen; nie mit „nichts“ überschreiben.
             thread::spawn(move || {
-                if let Ok(Ok(r)) = reply.recv_timeout(Duration::from_secs(3)) {
-                    me.state.lock().unwrap().config = r.get("config").cloned();
-                    me.emit_state(&app2);
+                for _ in 0..3 {
+                    let Some(reply) = me.send(json!({"cmd": "get_config"})) else { return };
+                    if let Ok(Ok(r)) = reply.recv_timeout(Duration::from_secs(3))
+                        && let Some(config) = board::config_from_reply(&r)
+                    {
+                        me.state.lock().unwrap().config = Some(config);
+                        me.emit_state(&app2);
+                        return;
+                    }
                 }
+                me.report_error(&app2, "Belegung konnte nicht vom Board gelesen werden – Board bitte ab- und wieder anstecken".into());
             });
         }
 
