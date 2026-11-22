@@ -1,0 +1,82 @@
+// OLED-Editor: Dokument-Modell und reine Pixel-Funktionen (getestet).
+// Bild = Icon + Text rendern → Dithering → Pixel-Änderungen (paint) → ggf. invertieren → Seitenformat.
+import { H, W, toBase64 } from "./oled";
+
+export const PIXELS = W * H; // 2880
+
+export type DocIcon =
+  | { kind: "lucide"; name: string }
+  | { kind: "app" }
+  | { kind: "emoji"; char: string }
+  | { kind: "image"; dataUrl: string }
+  | null;
+
+export interface OledDoc {
+  icon: DocIcon;
+  iconX: number;
+  iconY: number;
+  iconSize: number; // 8–40 px
+  text: string;
+  textSize: number; // 8–20 px
+  align: "left" | "center" | "right";
+  invert: boolean;
+  /** Base64 von 2880 Bytes: 0 = unverändert, 1 = Pixel an, 2 = Pixel aus; "" = keine Änderungen */
+  paint: string;
+}
+
+const clamp = (v: unknown, lo: number, hi: number, dflt: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : dflt;
+
+export function normalizeDoc(d: Partial<OledDoc> | null | undefined): OledDoc {
+  const x = d ?? {};
+  return {
+    icon: x.icon ?? null,
+    iconX: clamp(x.iconX, -40, W, 0),
+    iconY: clamp(x.iconY, -40, H, 0),
+    iconSize: clamp(x.iconSize, 8, 40, 40),
+    text: typeof x.text === "string" ? x.text : "",
+    textSize: clamp(x.textSize, 8, 20, 11),
+    align: x.align === "center" || x.align === "right" ? x.align : "left",
+    invert: x.invert === true,
+    paint: typeof x.paint === "string" ? x.paint : "",
+  };
+}
+
+export function encodePaint(paint: Uint8Array): string {
+  return paint.some((v) => v !== 0) ? toBase64(paint) : "";
+}
+
+export function decodePaint(b64: string): Uint8Array {
+  const out = new Uint8Array(PIXELS);
+  if (!b64) return out;
+  try {
+    const raw = atob(b64);
+    for (let i = 0; i < Math.min(raw.length, PIXELS); i++) out[i] = raw.charCodeAt(i) <= 2 ? raw.charCodeAt(i) : 0;
+  } catch {
+    /* kaputte Daten → keine Änderungen */
+  }
+  return out;
+}
+
+/** bits: 1 Byte je Pixel (0/1), zeilenweise. */
+export function applyPaint(bits: Uint8Array, paint: Uint8Array): Uint8Array {
+  return bits.map((b, i) => (paint[i] === 1 ? 1 : paint[i] === 2 ? 0 : b));
+}
+
+export function invertBits(bits: Uint8Array): Uint8Array {
+  return bits.map((b) => (b ? 0 : 1));
+}
+
+/** Pixel (zeilenweise) → SSD1306-Seitenformat (Byte page*72+x, Bit y%8). */
+export function bitsToPages(bits: Uint8Array): Uint8Array {
+  const out = new Uint8Array(W * (H / 8));
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) if (bits[y * W + x]) out[(y >> 3) * W + x] |= 1 << (y & 7);
+  return out;
+}
+
+export function pagesToBits(pages: Uint8Array): Uint8Array {
+  const out = new Uint8Array(PIXELS);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = (pages[(y >> 3) * W + x] >> (y & 7)) & 1;
+  return out;
+}

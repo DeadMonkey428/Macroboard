@@ -37,6 +37,8 @@ export interface AppState {
   /** konfigurierte OLED-Plätze (Protokoll v4) */
   oled_slots: number[];
   proto: number | null;
+  /** Eigene OLED-Designs (Editor-Dokumente) je Taste */
+  oled_custom: Record<string, unknown>;
 }
 
 export const appState = writable<AppState | null>(null);
@@ -44,6 +46,8 @@ export const pressedKeys = writable<boolean[]>(Array(9).fill(false));
 /** Date.now() des letzten Drucks je Taste (0 = nie) – für reaktive Effekte in der Vorschau */
 export const pressedAt = writable<number[]>(Array(9).fill(0));
 export const lastError = writable<string | null>(null);
+/** Taste, deren OLED-Editor gerade offen ist (null = zu) */
+export const oledEditor = writable<number | null>(null);
 /** KeyboardEvent.code → Beschriftung im Tastaturlayout des PCs (WebView2 kennt getLayoutMap) */
 export const keyLayout = writable<Map<string, string> | undefined>(undefined);
 

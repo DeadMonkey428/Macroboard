@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { appState, keyLayout, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
+  import { appState, keyLayout, oledEditor, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, type App } from "$lib/apps";
@@ -119,7 +119,12 @@
 </script>
 
 <section>
-  <h3>Taste {index + 1}</h3>
+  <div class="head">
+    <h3>Taste {index + 1}</h3>
+    {#if $appState?.displays.includes(index)}
+      <button class="oledbtn" onclick={() => oledEditor.set(index)}>🖼 OLED bearbeiten</button>
+    {/if}
+  </div>
   <div class="seg">
     <button class:active={recording || entry.type === "combo"} onclick={() => entry.type !== "combo" && !recording && startRecording()}>⌨ Kombination</button>
     <button class:active={!recording && entry.type === "consumer" && !isAppEntry(entry)} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
@@ -202,6 +207,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
   .hint { margin: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; }
+  .head h3 { margin: 0; }
+  .oledbtn { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
   .apps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .apps button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; font-size: 13px; }
   .apps span { font-size: 16px; width: 20px; text-align: center; }

@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { appState, init, keyLayout, lastError, setAction, updateConfig } from "$lib/store";
+  import { appState, init, keyLayout, lastError, oledEditor, setAction, updateConfig } from "$lib/store";
   import { keyAt } from "$lib/hit";
   import { syncOled } from "$lib/oledSync";
   import BoardView from "$lib/components/BoardView.svelte";
@@ -11,6 +11,7 @@
   import LedPanel from "$lib/components/LedPanel.svelte";
   import StatusPill from "$lib/components/StatusPill.svelte";
   import BoardPanel from "$lib/components/BoardPanel.svelte";
+  import OledEditor from "$lib/components/OledEditor.svelte";
 
   let selected = $state(0);
   let page: "board" | "settings" = $state("board");
@@ -88,6 +89,10 @@
       {/if}
     </aside>
   </div>
+  {/if}
+
+  {#if $oledEditor !== null}
+    <OledEditor index={$oledEditor} onclose={() => oledEditor.set(null)} />
   {/if}
 
   {#if $lastError || $appState?.last_error}
