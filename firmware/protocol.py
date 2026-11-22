@@ -4,7 +4,7 @@ import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 4, "fw": "circuitpython-0.5", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 4, "fw": "circuitpython-0.6", "keys": 9}
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
