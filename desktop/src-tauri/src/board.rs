@@ -1,5 +1,4 @@
 //! Verbindung zum Board: JSON-Zeilenprotokoll v2 (docs/protocol.md) mit Tastenereignissen.
-#![allow(dead_code)] // ponytail: wird erst in Task 6 (app.rs) verdrahtet
 
 use serde_json::{Value, json};
 use std::io;

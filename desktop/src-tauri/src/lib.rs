@@ -1,17 +1,122 @@
 mod actions;
-#[allow(dead_code)] // ponytail: wired up in a later task
+mod app;
 mod autosave;
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod board;
+
+use app::{Shared, State};
+use serde_json::Value;
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+type S<'a> = tauri::State<'a, Arc<Shared>>;
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn get_state(shared: S) -> State {
+    shared.state.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn set_config(app: AppHandle, shared: S, config: Value) {
+    shared.set_config(&app, config);
+}
+
+#[tauri::command]
+fn set_action(app: AppHandle, shared: S, key: u8, action: Option<actions::Action>) -> Result<(), String> {
+    shared.set_action(&app, key, action)
+}
+
+#[tauri::command]
+fn rescan(shared: S) {
+    shared.rescan();
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
+    let m = app.autolaunch();
+    if on { m.enable() } else { m.disable() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    quit_app(&app);
+}
+
+fn quit_app(app: &AppHandle) {
+    app.state::<Arc<Shared>>().flush();
+    app.exit(0);
+}
+
+/// Fenster zeigen; existiert es nicht (in den Tray geschlossen = zerstört), neu bauen.
+fn open_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("MacroBoard")
+        .inner_size(1100.0, 720.0)
+        .min_inner_size(820.0, 560.0)
+        .build();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // zuerst: zweiter Start holt nur das Fenster der laufenden Instanz nach vorn
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            get_state, set_config, set_action, rescan, get_autostart, set_autostart, quit
+        ])
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            let shared = Shared::new(dir.join("actions.json"));
+            shared.start(app.handle().clone());
+            app.manage(shared);
+
+            let open = MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            TrayIconBuilder::with_id("tray")
+                .icon(app.default_window_icon().cloned().expect("App-Icon fehlt"))
+                .tooltip("MacroBoard")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "open" => open_window(app),
+                    "quit" => quit_app(app),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        open_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            if !std::env::args().any(|a| a == "--hidden") {
+                open_window(app.handle());
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("Fehler beim Start von MacroBoard")
+        .run(|_app, event| {
+            // Letztes Fenster zu → App bleibt im Tray. Nur app.exit(…) (Code gesetzt) beendet wirklich.
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                api.prevent_exit();
+            }
+        });
 }

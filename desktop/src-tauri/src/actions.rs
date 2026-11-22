@@ -1,5 +1,4 @@
 //! PC-Aktionen: actions.json laden/speichern und Ziele öffnen.
-#![allow(dead_code)] // ponytail: Verdrahtung folgt in Task 6
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

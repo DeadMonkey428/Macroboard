@@ -1,0 +1,254 @@
+//! Zustand der App und Hintergrund-Threads: Board-Verbindung, Autosave, PC-Aktionen.
+//! Alles hier lebt unabhängig vom Fenster (das wird beim Schließen in den Tray zerstört).
+use crate::actions::{self, Action, Actions};
+use crate::autosave::{Autosave, Out};
+use crate::board::{self, BoardError, Event, PortInfo, Request};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+
+const RESCAN_EVERY: Duration = Duration::from_secs(2);
+const TIMER_TICK: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct State {
+    /// "searching" | "connected" | "too_old" | "lost"
+    pub connection: String,
+    pub port: Option<String>,
+    pub fw: Option<String>,
+    /// (Effekt-Uhr des Boards in ms, Unix-ms beim Empfang) – für die Vorschau im Gleichtakt
+    pub time_ms_at: Option<(u64, u64)>,
+    pub config: Option<Value>,
+    pub actions: Actions,
+    pub dirty: bool,
+}
+
+pub struct Shared {
+    pub state: Mutex<State>,
+    autosave: Mutex<Autosave>,
+    requests: Mutex<Option<Sender<Request>>>,
+    actions_path: PathBuf,
+    rescan: AtomicBool,
+    started: Instant,
+}
+
+pub fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+impl Shared {
+    pub fn new(actions_path: PathBuf) -> Arc<Self> {
+        let actions = actions::load(&actions_path);
+        Arc::new(Shared {
+            state: Mutex::new(State { connection: "searching".into(), actions, ..Default::default() }),
+            autosave: Mutex::new(Autosave::new()),
+            requests: Mutex::new(None),
+            actions_path,
+            rescan: AtomicBool::new(true),
+            started: Instant::now(),
+        })
+    }
+
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn emit_state(&self, app: &AppHandle) {
+        let s = self.state.lock().unwrap().clone();
+        let _ = app.emit("state", s);
+    }
+
+    /// Anfrage ans Board schicken; Antwort kommt auf dem zurückgegebenen Kanal (oder nie, wenn getrennt).
+    fn send(&self, msg: Value) -> Option<Receiver<Result<Value, BoardError>>> {
+        let (tx, rx) = mpsc::channel();
+        let guard = self.requests.lock().unwrap();
+        guard.as_ref()?.send(Request { msg, reply: tx }).ok()?;
+        Some(rx)
+    }
+
+    fn send_config(&self, save: bool) -> Option<Receiver<Result<Value, BoardError>>> {
+        let config = self.state.lock().unwrap().config.clone()?;
+        self.send(json!({"cmd": "set_config", "config": config, "save": save}))
+    }
+
+    // --- Befehle der Oberfläche ---
+
+    pub fn set_config(&self, app: &AppHandle, config: Value) {
+        {
+            let mut s = self.state.lock().unwrap();
+            s.config = Some(config);
+            s.dirty = true;
+        }
+        self.autosave.lock().unwrap().changed(self.now());
+        self.emit_state(app);
+    }
+
+    pub fn set_action(&self, app: &AppHandle, key: u8, action: Option<Action>) -> Result<(), String> {
+        let actions = {
+            let mut s = self.state.lock().unwrap();
+            match action {
+                Some(a) => s.actions.keys.insert(key.to_string(), a),
+                None => s.actions.keys.remove(&key.to_string()),
+            };
+            s.actions.clone()
+        };
+        let r = actions::save(&self.actions_path, &actions).map_err(|e| format!("Aktionen nicht gespeichert: {e}"));
+        self.emit_state(app);
+        r
+    }
+
+    pub fn rescan(&self) {
+        self.rescan.store(true, Ordering::SeqCst);
+    }
+
+    /// Beim Beenden: offene Änderung sofort dauerhaft speichern (max. 1,5 s warten).
+    pub fn flush(&self) {
+        if self.autosave.lock().unwrap().flush() == Some(Out::Save)
+            && let Some(rx) = self.send_config(true)
+        {
+            let _ = rx.recv_timeout(Duration::from_millis(1500));
+        }
+    }
+
+    // --- Hintergrund ---
+
+    pub fn start(self: &Arc<Self>, app: AppHandle) {
+        let me = self.clone();
+        let a = app.clone();
+        thread::spawn(move || me.connection_loop(a));
+        let me = self.clone();
+        thread::spawn(move || me.timer_loop(app));
+    }
+
+    fn set_connection(&self, app: &AppHandle, connection: &str, hello: Option<&board::Hello>) {
+        {
+            let mut s = self.state.lock().unwrap();
+            s.connection = connection.into();
+            s.port = hello.map(|h| h.port.clone());
+            s.fw = hello.map(|h| h.fw.clone());
+            s.time_ms_at = hello.map(|h| (h.time_ms, unix_ms()));
+        }
+        self.emit_state(app);
+    }
+
+    fn connection_loop(self: &Arc<Self>, app: AppHandle) {
+        let mut known: Vec<String> = Vec::new();
+        loop {
+            let ports: Vec<PortInfo> = serialport::available_ports()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| PortInfo {
+                    vid: match &p.port_type {
+                        serialport::SerialPortType::UsbPort(u) => Some(u.vid),
+                        _ => None,
+                    },
+                    name: p.port_name,
+                })
+                .collect();
+            let names: Vec<String> = ports.iter().map(|p| p.name.clone()).collect();
+            let full = self.rescan.swap(false, Ordering::SeqCst) || board::needs_full_scan(&known, &names);
+            known = names;
+            for name in board::candidates(&ports, full) {
+                let Ok(mut link) = board::SerialLink::open(&name) else { continue };
+                match board::hello(&mut link, &name) {
+                    Ok(h) => {
+                        self.run_connected(&app, &mut link, h);
+                        self.set_connection(&app, "lost", None);
+                        break;
+                    }
+                    Err(BoardError::TooOld(_)) => {
+                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0 };
+                        self.set_connection(&app, "too_old", Some(&h));
+                        break;
+                    }
+                    Err(_) => continue,
+                }
+            }
+            thread::sleep(RESCAN_EVERY);
+        }
+    }
+
+    fn run_connected(self: &Arc<Self>, app: &AppHandle, link: &mut board::SerialLink, hello: board::Hello) {
+        eprintln!("MacroBoard verbunden: {} {}", hello.port, hello.fw);
+        let (tx, rx) = mpsc::channel::<Request>();
+        *self.requests.lock().unwrap() = Some(tx);
+        self.set_connection(app, "connected", Some(&hello));
+
+        // Erst die Config des Boards holen – außer es gibt eine ungespeicherte lokale Änderung,
+        // dann gewinnt die lokale und geht als Vorschau raus.
+        let dirty = self.state.lock().unwrap().dirty;
+        if dirty {
+            self.autosave.lock().unwrap().changed(self.now());
+        } else if let Some(reply) = self.send(json!({"cmd": "get_config"})) {
+            let (me, app2) = (self.clone(), app.clone());
+            // ponytail: Antwort kommt erst, wenn serve() läuft – kurzer Warte-Thread statt eigener Logik in serve()
+            thread::spawn(move || {
+                if let Ok(Ok(r)) = reply.recv_timeout(Duration::from_secs(3)) {
+                    me.state.lock().unwrap().config = r.get("config").cloned();
+                    me.emit_state(&app2);
+                }
+            });
+        }
+
+        let err = board::serve(link, &rx, &mut |ev| self.on_event(app, ev));
+        eprintln!("MacroBoard getrennt: {err:?}");
+        *self.requests.lock().unwrap() = None;
+    }
+
+    fn on_event(&self, app: &AppHandle, ev: Event) {
+        let Event::Key { key, down } = ev;
+        let _ = app.emit("key", json!({"key": key, "down": down}));
+        if !down {
+            return;
+        }
+        let action = {
+            let s = self.state.lock().unwrap();
+            let is_host = s
+                .config
+                .as_ref()
+                .and_then(|c| c["keys"].get(key as usize))
+                .map(|k| k["type"] == "host")
+                .unwrap_or(false);
+            if !is_host {
+                return;
+            }
+            s.actions.keys.get(&key.to_string()).cloned()
+        };
+        let Some(action) = action else { return };
+        let app = app.clone();
+        thread::spawn(move || {
+            if let Err(e) = actions::plan_launch(&action).and_then(|l| actions::run(&l)) {
+                let _ = app.emit("error", format!("{}: {e}", if action.label.is_empty() { &action.target } else { &action.label }));
+            }
+        });
+    }
+
+    fn timer_loop(&self, app: AppHandle) {
+        loop {
+            thread::sleep(TIMER_TICK);
+            let outs = self.autosave.lock().unwrap().poll(self.now());
+            for out in outs {
+                match out {
+                    Out::Preview => {
+                        self.send_config(false);
+                    }
+                    Out::Save => {
+                        let Some(rx) = self.send_config(true) else { continue };
+                        if let Ok(Ok(_)) = rx.recv_timeout(Duration::from_secs(2))
+                            && !self.autosave.lock().unwrap().is_dirty()
+                        {
+                            self.state.lock().unwrap().dirty = false;
+                            self.emit_state(&app);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
