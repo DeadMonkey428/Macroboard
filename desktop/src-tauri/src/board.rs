@@ -21,6 +21,10 @@ pub struct Hello {
     pub fw: String,
     pub proto: u32,
     pub time_ms: u64,
+    /// v3: Tasten-Indizes mit OLED (v2: leer)
+    pub displays: Vec<u8>,
+    /// v3: Board im Update-Modus (Taste 1 beim Einstecken) – Icons werden nicht gespeichert
+    pub update_mode: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,6 +70,11 @@ pub fn hello(link: &mut dyn Link, port: &str) -> Result<Hello, BoardError> {
         fw: v["fw"].as_str().unwrap_or("").into(),
         proto,
         time_ms: v["time_ms"].as_u64().unwrap_or(0),
+        displays: v["displays"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|k| k.as_u64()).filter(|k| *k <= 8).map(|k| k as u8).collect())
+            .unwrap_or_default(),
+        update_mode: v["update_mode"].as_bool().unwrap_or(false),
     })
 }
 
@@ -364,6 +373,16 @@ mod tests {
             ("COM14", "circuitpython-0.2", 2, 1234)
         );
         assert_eq!(link.written, vec!["{\"cmd\":\"hello\"}\n"]);
+    }
+
+    #[test]
+    fn hello_v3_reports_displays_and_update_mode() {
+        let v3 = r#"{"ok":true,"device":"macroboard","proto":3,"fw":"circuitpython-0.4","keys":9,"time_ms":5,"displays":[0,1,4],"update_mode":true}"#;
+        let h = hello(&mut fake(&[], &[&[v3]]), "COM11").unwrap();
+        assert_eq!((h.proto, h.displays.clone(), h.update_mode), (3, vec![0, 1, 4], true));
+        // v2-Board: keine Displays
+        let h = hello(&mut fake(&[], &[&[HELLO2]]), "COM14").unwrap();
+        assert_eq!((h.displays.clone(), h.update_mode), (vec![], false));
     }
 
     #[test]

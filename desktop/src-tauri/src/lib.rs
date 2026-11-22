@@ -2,6 +2,7 @@ mod actions;
 mod app;
 mod autosave;
 mod board;
+mod oled;
 mod programs;
 
 use app::{Shared, State};
@@ -27,6 +28,11 @@ fn set_config(app: AppHandle, shared: S, config: Value) {
 #[tauri::command]
 fn set_action(app: AppHandle, shared: S, key: u8, action: Option<actions::Action>) -> Result<(), String> {
     shared.set_action(&app, key, action)
+}
+
+#[tauri::command]
+fn set_oled_icon(app: AppHandle, shared: S, key: u8, entry: Value, action: Option<actions::Action>, data: String) {
+    shared.set_oled_icon(&app, key, entry, action, data);
 }
 
 #[tauri::command]
@@ -95,7 +101,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, set_oled_icon, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

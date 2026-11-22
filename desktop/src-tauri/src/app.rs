@@ -3,6 +3,7 @@
 use crate::actions::{self, Action, Actions};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
+use crate::oled::{face_of, OledCache};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -29,6 +30,10 @@ pub struct State {
     pub dirty: bool,
     /// Letzter Fehler (z. B. Programm nicht gefunden) – sichtbar, auch wenn das Fenster erst später geöffnet wird
     pub last_error: Option<String>,
+    /// Tasten mit OLED (vom Board, Protokoll v3)
+    pub displays: Vec<u8>,
+    /// Board im Update-Modus: Icons werden angezeigt, aber nicht gespeichert
+    pub update_mode: bool,
 }
 
 pub struct Shared {
@@ -36,6 +41,8 @@ pub struct Shared {
     autosave: Mutex<Autosave>,
     requests: Mutex<Option<Sender<Request>>>,
     actions_path: PathBuf,
+    oled: Mutex<OledCache>,
+    oled_path: PathBuf,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -47,11 +54,14 @@ pub fn unix_ms() -> u64 {
 impl Shared {
     pub fn new(actions_path: PathBuf) -> Arc<Self> {
         let actions = actions::load(&actions_path);
+        let oled_path = actions_path.with_file_name("oled_icons.json");
         Arc::new(Shared {
             state: Mutex::new(State { connection: "searching".into(), actions, ..Default::default() }),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
             actions_path,
+            oled: Mutex::new(OledCache::load(&oled_path)),
+            oled_path,
             rescan: AtomicBool::new(true),
             started: Instant::now(),
         })
@@ -105,6 +115,46 @@ impl Shared {
         r
     }
 
+    /// Oberfläche hat für Taste `key` ein OLED-Bild gezeichnet (aus Belegung `entry` + Aktion).
+    pub fn set_oled_icon(self: &Arc<Self>, app: &AppHandle, key: u8, entry: Value, action: Option<Action>, data: String) {
+        {
+            let mut c = self.oled.lock().unwrap();
+            c.set(key, face_of(&entry, action.as_ref()), data);
+            if let Err(e) = c.save(&self.oled_path) {
+                eprintln!("oled_icons.json nicht gespeichert: {e}");
+            }
+        }
+        let (me, app) = (self.clone(), app.clone());
+        thread::spawn(move || me.sync_oled(&app));
+    }
+
+    /// Schickt jedem Display das passende Icon (set_icon) oder löscht es (clear_icon), wenn das gespeicherte
+    /// Bild nicht zur aktuellen Belegung passt – so erscheint an einem anderen Board nie ein falsches Icon.
+    /// Blockiert bis zu einige Sekunden: nur aus Hintergrund-Threads aufrufen.
+    fn sync_oled(&self, app: &AppHandle) {
+        let plan = {
+            let s = self.state.lock().unwrap();
+            let Some(config) = s.config.as_ref() else { return };
+            if s.connection != "connected" || s.displays.is_empty() {
+                return;
+            }
+            self.oled.lock().unwrap().plan(&s.displays, config, &s.actions)
+        };
+        for (key, data) in plan {
+            let msg = match data {
+                Some(d) => json!({"cmd": "set_icon", "key": key, "data": d}),
+                None => json!({"cmd": "clear_icon", "key": key}),
+            };
+            let Some(rx) = self.send(msg) else { return };
+            if let Ok(Err(BoardError::Board(e))) = rx.recv_timeout(Duration::from_secs(2))
+                && e == "update_mode"
+                && !std::mem::replace(&mut self.state.lock().unwrap().update_mode, true)
+            {
+                self.emit_state(app);
+            }
+        }
+    }
+
     pub fn rescan(&self) {
         self.rescan.store(true, Ordering::SeqCst);
     }
@@ -154,6 +204,8 @@ impl Shared {
             s.port = hello.map(|h| h.port.clone());
             s.fw = hello.map(|h| h.fw.clone());
             s.time_ms_at = hello.map(|h| (h.time_ms, unix_ms()));
+            s.displays = hello.map(|h| h.displays.clone()).unwrap_or_default();
+            s.update_mode = hello.is_some_and(|h| h.update_mode);
         }
         self.emit_state(app);
     }
@@ -184,7 +236,7 @@ impl Shared {
                         break;
                     }
                     Err(BoardError::TooOld(_)) => {
-                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0 };
+                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0, displays: vec![], update_mode: false };
                         self.set_connection(&app, "too_old", Some(&h));
                         break;
                     }
@@ -219,6 +271,7 @@ impl Shared {
                     {
                         me.state.lock().unwrap().config = Some(config);
                         me.emit_state(&app2);
+                        me.sync_oled(&app2); // gespeicherte Icons aufs (evtl. andere) Board bringen
                         return;
                     }
                 }
