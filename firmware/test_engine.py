@@ -66,6 +66,25 @@ def test_up_without_down():
     assert e.up(0) == ([], None)
 
 
+def test_volume_repeats_while_held():
+    e = engine({"type": "consumer", "code": 233})
+    e.down(0, 1000)
+    assert e.repeats(1499) == []           # erst nach 500 ms
+    assert e.repeats(1500) == [233]
+    assert e.repeats(1550) == []           # dann alle 100 ms
+    assert e.repeats(1600) == [233]
+    e.up(0)
+    assert e.repeats(5000) == []
+
+
+def test_only_volume_repeats():
+    e = engine({"type": "consumer", "code": 226}, {"type": "consumer", "code": 205},
+               {"type": "combo", "codes": [224, 4]}, {"type": "consumer", "code": 234})
+    for i in range(4):
+        e.down(i, 0)
+    assert e.repeats(600) == [234]          # Stumm, Play/Pause, Kombinationen nicht
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

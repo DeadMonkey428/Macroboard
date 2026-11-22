@@ -144,12 +144,16 @@ pressed = [False] * 9
 changed_at = [0] * 9
 inverted = [False] * len(displays)
 last_frame = 0
+last_tick = supervisor.ticks_ms()
+clock_ms = 0  # eigene ms-Uhr ohne Überlauf, für Tasten-Wiederholung
 
 print("MacroBoard läuft (Protokoll v1).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
-    global last_frame
+    global last_frame, last_tick, clock_ms
     now = supervisor.ticks_ms()
+    clock_ms += ticks_diff(now, last_tick)
+    last_tick = now
 
     if data_port is not None:
         poll_serial()
@@ -161,7 +165,7 @@ def tick():
         pressed[i] = state
         changed_at[i] = now
         if state:
-            codes, cc = engine.down(i)
+            codes, cc = engine.down(i, clock_ms)
             if codes:
                 keyboard.press(*codes)
             if cc is not None:
@@ -175,6 +179,10 @@ def tick():
         if i < len(displays) and inverted[i] != state:
             inverted[i] = state
             (draw_icon if state else draw_icon_inverted)(displays[i], icon_list[i], WIDTH, HEIGHT)
+
+    for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
+        consumer.release()
+        consumer.press(cc)
 
     if ticks_diff(now, last_frame) >= LED_FRAME_MS:
         last_frame = now
