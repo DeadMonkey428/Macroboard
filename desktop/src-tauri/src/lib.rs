@@ -81,7 +81,7 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn list_programs() -> Vec<programs::Program> {
-    programs::list_programs(&programs::start_menu_roots())
+    programs::all_programs()
 }
 
 /// Shell-Aufrufe können dauern → eigener Blocking-Thread statt Haupt-/Async-Thread.
