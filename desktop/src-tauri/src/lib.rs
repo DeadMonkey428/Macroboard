@@ -29,6 +29,11 @@ fn set_action(app: AppHandle, shared: S, key: u8, action: Option<actions::Action
 }
 
 #[tauri::command]
+fn clear_error(app: AppHandle, shared: S) {
+    shared.clear_error(&app);
+}
+
+#[tauri::command]
 fn rescan(shared: S) {
     shared.rescan();
 }
@@ -78,7 +83,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, rescan, get_autostart, set_autostart, quit
+            get_state, set_config, set_action, rescan, clear_error, get_autostart, set_autostart, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

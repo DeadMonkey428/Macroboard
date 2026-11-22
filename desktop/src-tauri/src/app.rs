@@ -27,6 +27,8 @@ pub struct State {
     pub config: Option<Value>,
     pub actions: Actions,
     pub dirty: bool,
+    /// Letzter Fehler (z. B. Programm nicht gefunden) – sichtbar, auch wenn das Fenster erst später geöffnet wird
+    pub last_error: Option<String>,
 }
 
 pub struct Shared {
@@ -107,9 +109,23 @@ impl Shared {
         self.rescan.store(true, Ordering::SeqCst);
     }
 
+    /// Fehler melden – auch im Tray-Betrieb: im Zustand merken (Fenster zeigt ihn beim Öffnen) und im Tray-Tooltip.
     fn report_error(&self, app: &AppHandle, msg: String) {
         eprintln!("MacroBoard Fehler: {msg}");
+        self.state.lock().unwrap().last_error = Some(msg.clone());
+        if let Some(tray) = app.tray_by_id("tray") {
+            let _ = tray.set_tooltip(Some(format!("MacroBoard – {msg}")));
+        }
         let _ = app.emit("error", msg);
+        self.emit_state(app);
+    }
+
+    pub fn clear_error(&self, app: &AppHandle) {
+        self.state.lock().unwrap().last_error = None;
+        if let Some(tray) = app.tray_by_id("tray") {
+            let _ = tray.set_tooltip(Some("MacroBoard"));
+        }
+        self.emit_state(app);
     }
 
     /// Beim Beenden: offene Änderung sofort dauerhaft speichern (max. 1,5 s warten).
@@ -206,7 +222,7 @@ impl Shared {
         *self.requests.lock().unwrap() = None;
     }
 
-    fn on_event(&self, app: &AppHandle, ev: Event) {
+    fn on_event(self: &Arc<Self>, app: &AppHandle, ev: Event) {
         let Event::Key { key, down } = ev;
         let _ = app.emit("key", json!({"key": key, "down": down}));
         if !down {
@@ -226,10 +242,11 @@ impl Shared {
             s.actions.keys.get(&key.to_string()).cloned()
         };
         let Some(action) = action else { return };
-        let app = app.clone();
+        let (me, app) = (self.clone(), app.clone());
         thread::spawn(move || {
             if let Err(e) = actions::plan_launch(&action).and_then(|l| actions::run(&l)) {
-                let _ = app.emit("error", format!("{}: {e}", if action.label.is_empty() { &action.target } else { &action.label }));
+                let name = if action.label.is_empty() { &action.target } else { &action.label };
+                me.report_error(&app, format!("{name}: {e}"));
             }
         });
     }

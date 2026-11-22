@@ -30,6 +30,7 @@ export interface AppState {
   config: Config | null;
   actions: { keys: Record<string, Action> };
   dirty: boolean;
+  last_error: string | null;
 }
 
 export const appState = writable<AppState | null>(null);

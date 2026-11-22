@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../theme.css";
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { appState, init, lastError } from "$lib/store";
   import BoardView from "$lib/components/BoardView.svelte";
   import KeyEditor from "$lib/components/KeyEditor.svelte";
@@ -34,8 +35,10 @@
     </aside>
   </div>
 
-  {#if $lastError}
-    <button class="toast" onclick={() => lastError.set(null)}>⚠ {$lastError}</button>
+  {#if $lastError || $appState?.last_error}
+    <button class="toast" title="Schließen" onclick={() => { lastError.set(null); invoke("clear_error"); }}>
+      ⚠ {$lastError || $appState?.last_error} ✕
+    </button>
   {/if}
 </main>
 
