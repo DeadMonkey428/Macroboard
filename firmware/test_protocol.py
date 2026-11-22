@@ -139,6 +139,70 @@ def test_unpack_garbage():
         assert unpack(data) == default_config(), data[:12]
 
 
+def reply(line, config=None):
+    from protocol import handle_line
+    resp, new, save = handle_line(line, config or default_config())
+    assert resp.endswith(b"\n") and resp.count(b"\n") == 1
+    return json.loads(resp), new, save
+
+
+def test_linebuffer_split():
+    from protocol import LineBuffer
+    lb = LineBuffer()
+    assert lb.feed(b'{"a"') == []
+    assert lb.feed(b':1}\n{"b":2}\r\n\n') == [b'{"a":1}', b'{"b":2}']
+    assert lb.feed(b"") == []
+
+
+def test_linebuffer_too_long():
+    from protocol import LineBuffer, MAX_LINE
+    lb = LineBuffer()
+    assert lb.feed(b"x" * (MAX_LINE + 1)) == [LineBuffer.TOO_LONG]
+    assert lb.feed(b"x" * 10) == []          # Rest der langen Zeile wird still verworfen
+    assert lb.feed(b"yyy\n{}\n") == [b"{}"]
+    lb2 = LineBuffer()
+    assert lb2.feed(b"x" * MAX_LINE + b"\n") == [b"x" * MAX_LINE]
+
+
+def test_hello():
+    from protocol import HELLO
+    r, new, _ = reply(b'{"cmd":"hello"}')
+    assert r == HELLO and new is None
+
+
+def test_get_config():
+    cfg = default_config()
+    r, new, _ = reply(b'{"cmd":"get_config"}', cfg)
+    assert r == {"ok": True, "config": cfg} and new is None
+
+
+def test_set_config_ok():
+    cfg = default_config()
+    cfg["keys"][0] = {"type": "combo", "codes": [224, 4]}
+    line = json.dumps({"cmd": "set_config", "config": cfg}).encode()
+    r, new, save = reply(line)
+    assert r == {"ok": True} and new == cfg and save is True
+    line = json.dumps({"cmd": "set_config", "config": cfg, "save": False}).encode()
+    assert reply(line)[2] is False
+    leds = default_config()["leds"]
+    leds["effect"] = "off"
+    r, new, _ = reply(json.dumps({"cmd": "set_config", "config": {"leds": leds}}).encode(), cfg)
+    assert new["keys"] == cfg["keys"] and new["leds"]["effect"] == "off"
+
+
+def test_errors():
+    for line in (b"{bad", b"[]", b'"hello"', b'{"cmd":"nope"}', b'{"cmd":"set_config"}',
+                 b'{"cmd":"set_config","config":{"keys":[]}}',
+                 b'{"cmd":"set_config","config":{},"save":"ja"}', b"\xff"):
+        r, new, _ = reply(line)
+        assert r["ok"] is False and r["error"] and new is None, line
+
+
+def test_error_response():
+    from protocol import error_response
+    assert json.loads(error_response("line too long")) == {"ok": False, "error": "line too long"}
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

@@ -106,3 +106,68 @@ def unpack(data):
         return merge_config(default_config(), json.loads(body.decode("utf-8")))
     except Exception:  # ponytail: jeder kaputte Speicherinhalt -> Standard, nie Absturz
         return default_config()
+
+
+class LineBuffer:
+    """Sammelt Bytes vom seriellen Port und liefert vollständige Zeilen."""
+    TOO_LONG = object()
+
+    def __init__(self):
+        self._buf = b""
+        self._skip = False  # Rest einer zu langen Zeile bis zum nächsten \n verwerfen
+
+    def feed(self, data):
+        out = []
+        self._buf += bytes(data)
+        while True:
+            i = self._buf.find(b"\n")
+            if i < 0:
+                if len(self._buf) > MAX_LINE:
+                    if not self._skip:
+                        out.append(LineBuffer.TOO_LONG)
+                        self._skip = True
+                    self._buf = b""
+                return out
+            line = self._buf[:i].rstrip(b"\r")
+            self._buf = self._buf[i + 1:]
+            if self._skip:
+                self._skip = False
+            elif len(line) > MAX_LINE:
+                out.append(LineBuffer.TOO_LONG)
+            elif line.strip():
+                out.append(line)
+
+
+def _resp(obj):
+    return json.dumps(obj).encode("utf-8") + b"\n"
+
+
+def error_response(text):
+    return _resp({"ok": False, "error": text})
+
+
+def handle_line(line, config):
+    """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)"""
+    try:
+        msg = json.loads(bytes(line).decode("utf-8"))
+    except Exception:
+        return error_response("ungültiges JSON"), None, False
+    if not isinstance(msg, dict):
+        return error_response("Nachricht muss ein Objekt sein"), None, False
+    cmd = msg.get("cmd")
+    if cmd == "hello":
+        return _resp(HELLO), None, False
+    if cmd == "get_config":
+        return _resp({"ok": True, "config": config}), None, False
+    if cmd == "set_config":
+        save = msg.get("save", True)
+        if type(save) is not bool:
+            return error_response("save muss true/false sein"), None, False
+        if "config" not in msg:
+            return error_response("config fehlt"), None, False
+        try:
+            new = merge_config(config, msg["config"])
+        except Exception as e:  # Vertrauensgrenze: nichts darf das Board abstürzen lassen
+            return error_response(str(e) or "ungültige config"), None, False
+        return _resp({"ok": True}), new, save
+    return error_response("unbekannter Befehl"), None, False
