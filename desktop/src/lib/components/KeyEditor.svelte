@@ -3,6 +3,7 @@
   import { appState, keyLayout, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
+  import { APPS, activeApp, isAppEntry, type App } from "$lib/apps";
 
   let { index }: { index: number } = $props();
 
@@ -102,14 +103,22 @@
       saveAction();
     }
   }
+  function pickApp(app: App) {
+    target = app.target;
+    args = "";
+    label = "";
+    saveAction();
+  }
+  const app = $derived(activeApp(entry, action));
+  const MEDIA = Object.entries(CONSUMER).filter(([c]) => Number(c) !== 402); // Rechner gehört zu den Applikationen
 </script>
 
 <section>
   <h3>Taste {index + 1}</h3>
   <div class="seg">
     <button class:active={recording || entry.type === "combo"} onclick={() => entry.type !== "combo" && !recording && startRecording()}>⌨ Kombination</button>
-    <button class:active={!recording && entry.type === "consumer"} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
-    <button class:active={!recording && entry.type === "host"} onclick={() => choose({ type: "host" })}>🚀 Programm</button>
+    <button class:active={!recording && entry.type === "consumer" && !isAppEntry(entry)} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
+    <button class:active={!recording && isAppEntry(entry)} onclick={() => choose({ type: "host" })}>🚀 Applikationen</button>
     <button class:active={!recording && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
@@ -142,14 +151,13 @@
       </select>
       <button onclick={addKey}>+ Taste</button>
     </div>
-  {:else if entry.type === "consumer"}
-    <div class="chips">
-      {#each Object.entries(CONSUMER) as [c, n]}
-        <button class:active={entry.code === Number(c)} onclick={() => setEntry({ type: "consumer", code: Number(c) })}>{n}</button>
+  {:else if isAppEntry(entry)}
+    <div class="apps">
+      {#each APPS as a}
+        <button class:active={app === a} onclick={() => pickApp(a)}><span>{a.icon}</span>{a.name}</button>
       {/each}
     </div>
-    <p class="hint">Lauter und Leiser wiederholen sich beim Halten.</p>
-  {:else if entry.type === "host"}
+    <p class="hint">Eigenes Programm, Datei, Ordner oder Webadresse:</p>
     <div class="row">
       <input type="text" placeholder="Pfad, Ordner oder https://…" bind:value={target} onchange={saveAction} />
       <button onclick={browse}>Durchsuchen…</button>
@@ -157,6 +165,13 @@
     <input type="text" placeholder="Startparameter (optional)" bind:value={args} onchange={saveAction} />
     <input type="text" placeholder="Anzeigename (optional)" bind:value={label} onchange={saveAction} />
     <p class="hint">Startet am PC, solange MacroBoard im Tray läuft.</p>
+  {:else if entry.type === "consumer"}
+    <div class="chips">
+      {#each MEDIA as [c, n]}
+        <button class:active={entry.code === Number(c)} onclick={() => setEntry({ type: "consumer", code: Number(c) })}>{n}</button>
+      {/each}
+    </div>
+    <p class="hint">Lauter und Leiser wiederholen sich beim Halten.</p>
   {:else}
     <p class="hint">Diese Taste tut nichts.</p>
   {/if}
@@ -181,4 +196,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
   .hint { margin: 0; }
+  .apps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .apps button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; font-size: 13px; }
+  .apps span { font-size: 16px; width: 20px; text-align: center; }
 </style>

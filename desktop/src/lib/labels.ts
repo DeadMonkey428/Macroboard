@@ -1,3 +1,4 @@
+import { activeApp } from "./apps";
 import { CONSUMER, comboLabel } from "./keys";
 import type { Action, KeyEntry } from "./store";
 
@@ -17,6 +18,8 @@ export function keyFace(entry: KeyEntry, action?: Action, layout?: Map<string, s
       return { icon: CONSUMER_ICON[entry.code] ?? "🎵", text: CONSUMER[entry.code] ?? `Medien ${entry.code}` };
     case "host": {
       if (!action?.target) return { icon: "🚀", text: "Programm wählen" };
+      const app = activeApp(entry, action);
+      if (app) return { icon: app.icon, text: action.label || app.name };
       const url = action.target.includes("://");
       const icon = url ? "🌐" : "🚀";
       if (action.label) return { icon, text: action.label };

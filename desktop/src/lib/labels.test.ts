@@ -16,5 +16,7 @@ describe("keyFace", () => {
     expect(keyFace({ type: "host" }, { ...a, target: "https://github.com/" }).icon).toBe("🌐");
     expect(keyFace({ type: "host" }, { ...a, target: "https://github.com/" }).text).toBe("github.com");
     expect(keyFace({ type: "host" })).toEqual({ icon: "🚀", text: "Programm wählen" });
+    expect(keyFace({ type: "host" }, { ...a, target: "calc.exe" })).toEqual({ icon: "🧮", text: "Rechner" });
+    expect(keyFace({ type: "host" }, { ...a, target: "ms-settings:" })).toEqual({ icon: "⚙", text: "Einstellungen" });
   });
 });

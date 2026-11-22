@@ -139,8 +139,13 @@ pub fn run(l: &Launch) -> Result<(), String> {
     match l {
         Launch::Exe { path, args } => shell_execute(path, &join_args(args))
             .map_err(|e| format!("Programm konnte nicht gestartet werden: {path} ({e})")),
+        // Windows: alles wie ein Doppelklick (auch ms-settings:, https://, .lnk, Ordner)
+        #[cfg(windows)]
+        Launch::Shell(t) => shell_execute(t, "").map_err(|e| format!("Konnte nicht geöffnet werden: {t} ({e})")),
+        #[cfg(not(windows))]
         Launch::Shell(t) if t.contains("://") => tauri_plugin_opener::open_url(t, None::<&str>)
             .map_err(|e| format!("Adresse konnte nicht geöffnet werden: {t} ({e})")),
+        #[cfg(not(windows))]
         Launch::Shell(t) => tauri_plugin_opener::open_path(t, None::<&str>)
             .map_err(|e| format!("Konnte nicht geöffnet werden: {t} ({e})")),
     }
