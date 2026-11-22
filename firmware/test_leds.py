@@ -60,6 +60,83 @@ def test_wheel():
         assert all(0 <= v <= 255 for v in p)
 
 
+NEW = ("wave", "spectrum", "comet", "plasma", "twinkle", "reactive", "ripple")
+NEVER = [1000.0] * 9
+
+
+def test_new_effects_valid_and_deterministic():
+    for eff in NEW:
+        for speed in (1, 5, 10):
+            for t in (0.0, 0.37, 2.4, 6.0, 191.9):
+                a = frame(cfg(eff, speed=speed), t, UP, NEVER)
+                valid(a)
+                assert a == frame(cfg(eff, speed=speed), t, UP, NEVER), eff  # gleiche Eingabe, gleiches Bild
+
+
+def test_spectrum_all_keys_same_and_changes():
+    px = frame(cfg("spectrum"), 0.5, UP)
+    assert len(set(px)) == 1
+    assert frame(cfg("spectrum"), 1.5, UP) != px
+
+
+def test_wave_follows_diagonal():
+    px = frame(cfg("wave"), 0.0, UP)
+    assert px[1] == px[3] and px[2] == px[4] == px[6] and px[5] == px[7]  # gleiche Diagonale, gleiche Farbe
+    assert px[0] != px[8]
+
+
+def test_comet_head_runs_round_the_ring():
+    ring = (0, 1, 2, 5, 8, 7, 6, 3)
+    bright = lambda px: [sum(px[k]) for k in ring]
+    b0 = bright(frame(cfg("comet"), 0.0, UP))
+    assert b0.index(max(b0)) == 0                  # Kopf startet oben links
+    b1 = bright(frame(cfg("comet", speed=5), 0.25, UP))  # 4 Positionen/s bei Tempo 5
+    assert b1.index(max(b1)) == 1
+    assert sum(frame(cfg("comet"), 0.0, UP)[4]) < max(b0)  # Mitte nur schwach
+
+
+def test_twinkle_mostly_dark_uses_key_colors():
+    lit = 0
+    for k in range(40):
+        for i, p in enumerate(frame(cfg("twinkle"), k * 0.137, UP)):
+            if p != (0, 0, 0):
+                lit += 1
+                c = COLORS[i]
+                assert all(p[j] <= c[j] for j in range(3))  # nie heller als die Tastenfarbe
+    assert 0 < lit < 40 * 9 / 2
+
+
+def test_reactive_flashes_and_fades():
+    c = cfg("reactive", press_color=[10, 200, 30])
+    since = list(NEVER)
+    base = frame(c, 1.0, UP, since)
+    assert all(sum(p) < sum(col) for p, col in zip(base, COLORS) if sum(col))  # Grundlicht gedimmt
+    since[2] = 0.0
+    assert frame(c, 1.0, UP, since)[2] == (10, 200, 30)         # frisch gedrückt: volle Drückfarbe
+    since[2] = 0.75                                           # halbe Nachglühzeit bei Tempo 5 (1.5 s)
+    mid = frame(c, 1.0, UP, since)[2]
+    assert base[2] != mid != (10, 200, 30)
+    since[2] = 1.5
+    assert frame(c, 1.0, UP, since)[2] == base[2]              # ganz verglüht
+
+
+def test_ripple_ring_travels_outward():
+    c = cfg("ripple", press_color=[0, 0, 255])
+    since = list(NEVER)
+    since[4] = 0.0                                             # Mitte gedrückt
+    near = frame(c, 0.0, UP, since)
+    since[4] = 1.0 / (5 * 1.2)                                 # Ring hat Radius 1 erreicht
+    ring = frame(c, 0.0, UP, since)
+    assert near[4][2] > near[1][2]                             # erst in der Mitte hell
+    assert ring[1][2] > ring[4][2] and ring[1][2] > ring[0][2] # dann an den direkten Nachbarn
+    since[4] = 5.0
+    assert frame(c, 0.0, UP, since) == frame(c, 0.0, UP, NEVER)  # Ring vorbei
+
+
+def test_since_is_optional():
+    assert frame(cfg("reactive"), 1.0, UP) == frame(cfg("reactive"), 1.0, UP, NEVER)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

@@ -4,7 +4,21 @@
   import { appState, updateConfig } from "$lib/store";
   import type { RGB } from "$lib/leds";
 
-  const EFFECTS = [["off", "Aus"], ["static", "Statisch"], ["rainbow", "Regenbogen"], ["breathe", "Atmen"]] as const;
+  // [Schlüssel, Name, nutzt Tempo, nutzt Tastenfarben]
+  const EFFECTS = [
+    ["rainbow", "🌈 Regenbogen", true, false],
+    ["wave", "🌊 Welle", true, false],
+    ["spectrum", "🎨 Farbwechsel", true, false],
+    ["plasma", "🫧 Plasma", true, false],
+    ["comet", "☄ Komet", true, false],
+    ["twinkle", "✨ Funkeln", true, true],
+    ["breathe", "💨 Atmen", true, true],
+    ["reactive", "⚡ Nachglühen", true, true],
+    ["ripple", "💧 Ripple", true, true],
+    ["static", "▣ Statisch", false, true],
+    ["off", "○ Aus", false, false],
+  ] as const;
+  const current = $derived(EFFECTS.find((e) => e[0] === $appState?.config?.leds.effect));
 
   const leds = $derived($appState?.config?.leds);
   const hex = (c: RGB | number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -26,15 +40,18 @@
         <button class:active={leds.effect === k} onclick={() => updateConfig((c) => (c.leds.effect = k))}>{name}</button>
       {/each}
     </div>
+    {#if leds.effect === "reactive" || leds.effect === "ripple"}
+      <p class="hint">Reagiert auf Tastendrücke – Farbe unten bei „Beim Drücken“.</p>
+    {/if}
     <label>Helligkeit
       <input type="range" min="0" max="255" value={leds.brightness}
         oninput={(e) => updateConfig((c) => (c.leds.brightness = +e.currentTarget.value))} />
     </label>
-    <label class:off={leds.effect === "off" || leds.effect === "static"}>Tempo
+    <label class:off={!current?.[2]}>Tempo
       <input type="range" min="1" max="10" value={leds.speed}
         oninput={(e) => updateConfig((c) => (c.leds.speed = +e.currentTarget.value))} />
     </label>
-    <div class="colors" class:off={leds.effect === "rainbow" || leds.effect === "off"}>
+    <div class="colors" class:off={!current?.[3]}>
       {#each leds.colors as col, i}
         <input type="color" title="Taste {i + 1}" value={hex(col)}
           oninput={(e) => updateConfig((c) => (c.leds.colors[i] = rgb(e.currentTarget.value)))} />
@@ -62,8 +79,8 @@
 
 <style>
   section { display: flex; flex-direction: column; gap: 10px; }
-  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  .seg button { padding: 6px 2px; font-size: 12px; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .seg button { padding: 6px 2px; font-size: 12px; white-space: nowrap; }
   label { display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); font-size: 12px; }
   .colors { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
   .row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }

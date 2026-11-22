@@ -4,10 +4,11 @@ import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 2, "fw": "circuitpython-0.2", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 2, "fw": "circuitpython-0.3", "keys": 9}
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
-EFFECTS = ("off", "static", "rainbow", "breathe")
+EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
+           "twinkle", "reactive", "ripple")
 _MAGIC = b"MB\x01"
 
 

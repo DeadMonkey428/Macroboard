@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { appState, keyLayout, pressedKeys } from "$lib/store";
+  import { appState, keyLayout, pressedAt, pressedKeys } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace } from "$lib/labels";
 
@@ -14,8 +14,10 @@
     const tick = () => {
       const s = $appState;
       if (s?.config) {
-        const t = s.time_ms_at ? boardTime(Date.now(), s.time_ms_at) : performance.now() / 1000;
-        colors = frame(s.config.leds, t, $pressedKeys);
+        const now = Date.now();
+        const t = s.time_ms_at ? boardTime(now, s.time_ms_at) : performance.now() / 1000;
+        const since = $pressedAt.map((p) => (p ? (now - p) / 1000 : 1000));
+        colors = frame(s.config.leds, t, $pressedKeys, since);
       }
       raf = requestAnimationFrame(tick);
     };

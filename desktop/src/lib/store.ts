@@ -34,19 +34,19 @@ export interface AppState {
 
 export const appState = writable<AppState | null>(null);
 export const pressedKeys = writable<boolean[]>(Array(9).fill(false));
+/** Date.now() des letzten Drucks je Taste (0 = nie) – für reaktive Effekte in der Vorschau */
+export const pressedAt = writable<number[]>(Array(9).fill(0));
 export const lastError = writable<string | null>(null);
 /** KeyboardEvent.code → Beschriftung im Tastaturlayout des PCs (WebView2 kennt getLayoutMap) */
 export const keyLayout = writable<Map<string, string> | undefined>(undefined);
 
 export async function init() {
   await listen<AppState>("state", (e) => appState.set(e.payload));
-  await listen<{ key: number; down: boolean }>("key", (e) =>
-    pressedKeys.update((p) => {
-      const next = [...p];
-      next[e.payload.key] = e.payload.down;
-      return next;
-    }),
-  );
+  await listen<{ key: number; down: boolean }>("key", (e) => {
+    const { key, down } = e.payload;
+    pressedKeys.update((p) => p.map((v, i) => (i === key ? down : v)));
+    if (down) pressedAt.update((p) => p.map((v, i) => (i === key ? Date.now() : v)));
+  });
   await listen<string>("error", (e) => lastError.set(e.payload));
   appState.set(await invoke<AppState>("get_state"));
   try {

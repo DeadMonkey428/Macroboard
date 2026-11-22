@@ -103,7 +103,8 @@ def test_leds_rules():
     del l["speed"]
     raises(validate_leds, l)
     assert validate_leds(leds_with(press_color=None))["press_color"] is None
-    for eff in ("off", "static", "rainbow", "breathe"):
+    for eff in ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
+                "twinkle", "reactive", "ripple"):
         assert validate_leds(leds_with(effect=eff))["effect"] == eff
 
 
@@ -206,7 +207,7 @@ def test_error_response():
 def test_hello_v2():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 12345)[0])
-    assert r["proto"] == 2 and r["fw"] == "circuitpython-0.2" and r["time_ms"] == 12345
+    assert r["proto"] == 2 and r["fw"] == "circuitpython-0.3" and r["time_ms"] == 12345
     assert json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])["time_ms"] == 0
 
 

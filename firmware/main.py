@@ -139,6 +139,7 @@ def poll_serial():
 
 pressed = [False] * 9
 changed_at = [0] * 9
+pressed_at = [None] * 9  # clock_ms des letzten Drucks, für reaktive Effekte
 inverted = [False] * len(displays)
 last_frame = 0
 last_tick = supervisor.ticks_ms()
@@ -161,6 +162,8 @@ def tick():
             continue
         pressed[i] = state
         changed_at[i] = now
+        if state:
+            pressed_at[i] = clock_ms
         if data_port is not None and data_port.connected:  # nur wenn die PC-App zuhört (DTR)
             data_port.write(protocol.key_event(i, state))
         if state:
@@ -185,7 +188,8 @@ def tick():
 
     if ticks_diff(now, last_frame) >= LED_FRAME_MS:
         last_frame = now
-        pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed)
+        since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in pressed_at]
+        pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
         pixels.show()
 
 
