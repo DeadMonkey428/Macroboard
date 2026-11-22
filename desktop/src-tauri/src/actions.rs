@@ -98,12 +98,46 @@ pub fn plan_launch(a: &Action) -> Result<Launch, String> {
     Ok(Launch::Shell(target.into()))
 }
 
+/// Argumente für ShellExecute zu einer Zeile zusammensetzen (mit Leerzeichen → in Anführungszeichen).
+fn join_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| if a.is_empty() || a.contains(' ') { format!("\"{a}\"") } else { a.clone() })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Wie ein Doppelklick im Explorer: eigenes Fenster, eigene Konsole für Konsolenprogramme.
+/// (Command::spawn würde die Ein-/Ausgabe der App vererben – ein gestartetes python.exe lief dann
+/// ohne Konsole in einer Fehlerschleife.)
+#[cfg(windows)]
+fn shell_execute(file: &str, params: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, file, params) = (w("open"), w(file), w(params));
+    // SAFETY: alle Zeiger zeigen auf nullterminierte UTF-16-Puffer, die bis zum Ende des Aufrufs leben.
+    let r = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
+    };
+    if r as isize > 32 { Ok(()) } else { Err(format!("Fehlercode {}", r as isize)) }
+}
+
+#[cfg(not(windows))]
+fn shell_execute(file: &str, params: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    Command::new(file)
+        .args(split_args(params))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 pub fn run(l: &Launch) -> Result<(), String> {
     match l {
-        Launch::Exe { path, args } => std::process::Command::new(path)
-            .args(args)
-            .spawn()
-            .map(drop)
+        Launch::Exe { path, args } => shell_execute(path, &join_args(args))
             .map_err(|e| format!("Programm konnte nicht gestartet werden: {path} ({e})")),
         Launch::Shell(t) if t.contains("://") => tauri_plugin_opener::open_url(t, None::<&str>)
             .map_err(|e| format!("Adresse konnte nicht geöffnet werden: {t} ({e})")),
@@ -122,6 +156,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mb-actions-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn join_args_quotes_spaces() {
+        let a = |v: &[&str]| join_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), "");
+        assert_eq!(a(&["--a", "b c"]), r#"--a "b c""#);
+        assert_eq!(a(&[""]), r#""""#);
+        assert_eq!(a(&[r"C:\Program Files\x"]), r#""C:\Program Files\x""#);
     }
 
     fn act(target: &str, args: &str) -> Action {
