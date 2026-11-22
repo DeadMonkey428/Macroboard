@@ -24,6 +24,17 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../../firmware/boot.py": "firmware/boot.py",
+      "../../firmware/main.py": "firmware/main.py",
+      "../../firmware/protocol.py": "firmware/protocol.py",
+      "../../firmware/engine.py": "firmware/engine.py",
+      "../../firmware/leds.py": "firmware/leds.py",
+      "../../firmware/icons_store.py": "firmware/icons_store.py",
+      "../../firmware/files.py": "firmware/files.py",
+      "../../firmware/font5x8.bin": "firmware/font5x8.bin",
+      "../../firmware/lib/": "firmware/lib/"
+    }
   }
 }
