@@ -52,14 +52,17 @@ def connect(port):
 
 def run(c):
     h = c.hello()
-    check("hello v3", h.get("device") == "macroboard" and h.get("proto") == 3 and h.get("keys") == 9
+    check("hello v4", h.get("device") == "macroboard" and h.get("proto") == 4 and h.get("keys") == 9
           and isinstance(h.get("fw"), str), h)
     t = h.get("time_ms")
     check("hello time_ms 0..191999", type(t) is int and 0 <= t < 192000, t)
     displays = h.get("displays")
     check("hello displays", isinstance(displays, list) and all(type(k) is int and 0 <= k <= 8 for k in displays), h)
     check("hello update_mode", isinstance(h.get("update_mode"), bool), h)
+    slots = h.get("oled_slots")
+    check("hello oled_slots", isinstance(slots, list) and all(type(k) is int and 0 <= k <= 8 for k in slots), h)
     icon_checks(c, displays or [], h.get("update_mode"))
+    file_checks(c)
 
     orig = c.get_config()
     check("get_config", len(orig.get("keys", [])) == 9 and isinstance(orig.get("leds"), dict), orig)
@@ -94,6 +97,25 @@ def icon_checks(c, displays, update_mode):
         check("clear_icon", c.request({"cmd": "clear_icon", "key": k})["ok"])
     except (BoardError, ConnectionLost) as e:
         check("set_icon/clear_icon", False, e)
+
+
+def file_checks(c):
+    """Nur Fehlerfälle: ein erfolgreiches commit_files würde Firmware ersetzen und neu laden.
+    set_oled_slots wird aus demselben Grund nicht geprüft. Hinterlässt höchstens lib/macroboard_check.txt.new."""
+    import base64
+    import zlib
+    scratch = "lib/macroboard_check.txt"  # harmlos, falls ein Commit doch durchginge
+    x = base64.b64encode(b"x").decode()
+    for path in ("settings.toml", "code.py", "../main.py", "/main.py", "lib/../boot.py", "icons/0.bin"):
+        expect_error(c, "write_file %s abgelehnt" % path, {"cmd": "write_file", "path": path, "offset": 0, "data": x})
+    expect_error(c, "write_file offset passt nicht", {"cmd": "write_file", "path": scratch, "offset": 5, "data": x})
+    try:
+        c.request({"cmd": "write_file", "path": scratch, "offset": 0, "data": x})
+    except BoardError:
+        pass  # im Update-Modus Fehler; commit_files muss dann ebenso scheitern
+    bad_crc = (zlib.crc32(b"x") ^ 1) & 0xFFFFFFFF
+    expect_error(c, "commit_files falsche CRC32",
+                 {"cmd": "commit_files", "files": [{"path": scratch, "size": 1, "crc32": bad_crc}]})
 
 
 def _checks(c, orig):

@@ -1,10 +1,10 @@
-# MacroBoard Protokoll v1 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v4 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 3, "fw": "circuitpython-0.4", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 4, "fw": "circuitpython-0.5", "keys": 9}
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -160,16 +160,19 @@ def _icon_key(msg, icons):
     return key
 
 
-def _set_icon(msg, icons):
-    key = _icon_key(msg, icons)
-    data = msg.get("data")
+def _b64(data):
     if not isinstance(data, str):
         raise ValueError("data fehlt")
     try:
         import binascii
-        raw = binascii.a2b_base64(data)
+        return binascii.a2b_base64(data)
     except Exception:
         raise ValueError("data ist kein Base64")
+
+
+def _set_icon(msg, icons):
+    key = _icon_key(msg, icons)
+    raw = _b64(msg.get("data"))
     if len(raw) != ICON_BYTES:
         raise ValueError("Icon muss %d Bytes haben" % ICON_BYTES)
     icons.show(key, raw)
@@ -178,9 +181,35 @@ def _set_icon(msg, icons):
     return _resp({"ok": True})
 
 
-def handle_line(line, config, time_ms=0, icons=None):
+def _set_oled_slots(msg, icons):
+    slots = sorted(_int(k, 0, KEY_COUNT - 1, "slots") for k in _list(msg.get("slots"), "slots"))
+    if len(set(slots)) != len(slots):
+        raise ValueError("slots: doppelte Plätze")
+    if icons is None:
+        raise ValueError("keine OLED-Unterstützung")
+    if icons.update_mode:
+        raise ValueError("update_mode")
+    icons.set_slots(slots)
+    icons.reload_pending = True
+    return _resp({"ok": True})
+
+
+def _file_cmd(cmd, msg, files):
+    if files is None:
+        raise ValueError("kein Dateizugriff")
+    if cmd == "write_file":
+        size = files.write(msg.get("path"), msg.get("offset"), _b64(msg.get("data")))
+        return _resp({"ok": True, "size": size})
+    files.commit(msg.get("files"))
+    files.reload_pending = True
+    return _resp({"ok": True})
+
+
+def handle_line(line, config, time_ms=0, icons=None, files=None):
     """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)
-    icons: Objekt mit displays, update_mode, show(key, data), save(key, data) -> bool, clear(key)."""
+    icons: Objekt mit displays, slots, update_mode, reload_pending, show(key, data), save(key, data) -> bool,
+    clear(key), set_slots(slots). files: Objekt mit reload_pending, write(path, offset, data) -> Größe,
+    commit(files) (siehe files.FileWriter). Steht danach reload_pending, lädt main.py nach der Antwort neu."""
     try:
         msg = json.loads(bytes(line).decode("utf-8"))
     except Exception:
@@ -192,6 +221,7 @@ def handle_line(line, config, time_ms=0, icons=None):
         hello = dict(HELLO)
         hello["time_ms"] = time_ms
         hello["displays"] = list(icons.displays) if icons else []
+        hello["oled_slots"] = list(icons.slots) if icons else []
         hello["update_mode"] = bool(icons and icons.update_mode)
         return _resp(hello), None, False
     if cmd in ("set_icon", "clear_icon"):
@@ -202,6 +232,13 @@ def handle_line(line, config, time_ms=0, icons=None):
             return _resp({"ok": True}), None, False
         except Exception as e:  # Vertrauensgrenze
             return error_response(str(e) or "ungültiges Icon"), None, False
+    if cmd in ("set_oled_slots", "write_file", "commit_files"):
+        try:
+            if cmd == "set_oled_slots":
+                return _set_oled_slots(msg, icons), None, False
+            return _file_cmd(cmd, msg, files), None, False
+        except Exception as e:  # Vertrauensgrenze: auch OSError beim Schreiben darf nichts lahmlegen
+            return error_response(str(e) or "Fehler beim Schreiben"), None, False
     if cmd == "get_config":
         return _resp({"ok": True, "config": config}), None, False
     if cmd == "set_config":

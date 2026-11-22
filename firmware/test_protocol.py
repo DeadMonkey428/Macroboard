@@ -168,7 +168,8 @@ def test_linebuffer_too_long():
 def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
-    assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False) and new is None
+    assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[]) and new is None
+    assert (HELLO["proto"], HELLO["fw"]) == (4, "circuitpython-0.5")
 
 
 def test_get_config():
@@ -216,10 +217,15 @@ def test_host_type():
 
 
 class FakeIcons:
-    def __init__(self, displays=(0, 1, 2, 3, 4), update_mode=False):
+    def __init__(self, displays=(0, 1, 2, 3, 4), update_mode=False, slots=(0, 1, 2, 3, 4, 5)):
         self.displays = list(displays)
+        self.slots = list(slots)
         self.update_mode = update_mode
-        self.shown, self.saved, self.cleared = [], [], []
+        self.reload_pending = False
+        self.shown, self.saved, self.cleared, self.set = [], [], [], []
+
+    def set_slots(self, slots):
+        self.set.append(slots)
 
     def show(self, key, data):
         self.shown.append((key, data))
@@ -249,12 +255,12 @@ def icon_cmd(icons, msg):
     return json.loads(resp)
 
 
-def test_hello_v3_reports_displays_and_update_mode():
+def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
-    r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True))[0])
-    assert (r["proto"], r["fw"], r["displays"], r["update_mode"]) == (3, "circuitpython-0.4", [0, 8], True)
+    r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (4, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
-    assert (r["displays"], r["update_mode"]) == ([], False)
+    assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 
 
 def test_set_icon_shows_and_saves():
@@ -288,6 +294,79 @@ def test_clear_icon():
     assert icon_cmd(ic, {"cmd": "clear_icon", "key": 4}) == {"ok": True}
     assert ic.cleared == [4]
     assert icon_cmd(ic, {"cmd": "clear_icon", "key": 7})["ok"] is False
+
+
+def test_set_oled_slots():
+    ic = FakeIcons()
+    assert icon_cmd(ic, {"cmd": "set_oled_slots", "slots": [0, 8, 4]}) == {"ok": True}
+    assert ic.set == [[0, 4, 8]] and ic.reload_pending is True
+    ic = FakeIcons()
+    assert icon_cmd(ic, {"cmd": "set_oled_slots", "slots": []}) == {"ok": True}
+    assert ic.set == [[]]
+
+
+def test_set_oled_slots_errors():
+    ic = FakeIcons()
+    for slots in ([9], [-1], [1, 1], ["1"], [True], [1.0], "1,2", None, {"0": 1}):
+        r = icon_cmd(ic, {"cmd": "set_oled_slots", "slots": slots})
+        assert r["ok"] is False and r["error"], slots
+    assert icon_cmd(ic, {"cmd": "set_oled_slots"})["ok"] is False
+    assert ic.set == [] and ic.reload_pending is False
+    ic = FakeIcons(update_mode=True)
+    assert icon_cmd(ic, {"cmd": "set_oled_slots", "slots": [0]}) == {"ok": False, "error": "update_mode"}
+    assert ic.set == [] and ic.reload_pending is False
+    assert icon_cmd(None, {"cmd": "set_oled_slots", "slots": [0]})["ok"] is False
+
+
+class FakeFiles:
+    def __init__(self, fail=None):
+        self.fail = fail
+        self.reload_pending = False
+        self.writes, self.commits = [], []
+
+    def write(self, path, offset, data):
+        if self.fail:
+            raise ValueError(self.fail)
+        self.writes.append((path, offset, data))
+        return offset + len(data)
+
+    def commit(self, files):
+        if self.fail:
+            raise ValueError(self.fail)
+        self.commits.append(files)
+
+
+def file_cmd(files, msg):
+    from protocol import handle_line
+    resp, new, _ = handle_line(json.dumps(msg).encode(), default_config(), 0, FakeIcons(), files)
+    assert new is None
+    return json.loads(resp)
+
+
+def test_write_file():
+    f = FakeFiles()
+    assert file_cmd(f, {"cmd": "write_file", "path": "main.py", "offset": 10, "data": b64(b"abc")}) == {"ok": True, "size": 13}
+    assert f.writes == [("main.py", 10, b"abc")] and f.reload_pending is False
+    for msg in ({"cmd": "write_file", "path": "main.py", "offset": 0, "data": "!!kein base64!!"},
+                {"cmd": "write_file", "path": "main.py", "offset": 0}):
+        r = file_cmd(f, msg)
+        assert r["ok"] is False and r["error"], msg
+    assert len(f.writes) == 1
+    r = file_cmd(FakeFiles("Pfad nicht erlaubt"), {"cmd": "write_file", "path": "x", "offset": 0, "data": ""})
+    assert r == {"ok": False, "error": "Pfad nicht erlaubt"}
+    r = file_cmd(None, {"cmd": "write_file", "path": "main.py", "offset": 0, "data": ""})
+    assert r["ok"] is False and r["error"]
+
+
+def test_commit_files():
+    f = FakeFiles()
+    files = [{"path": "main.py", "size": 3, "crc32": 1}]
+    assert file_cmd(f, {"cmd": "commit_files", "files": files}) == {"ok": True}
+    assert f.commits == [files] and f.reload_pending is True
+    f = FakeFiles("update_mode")
+    assert file_cmd(f, {"cmd": "commit_files", "files": files}) == {"ok": False, "error": "update_mode"}
+    assert f.reload_pending is False
+    assert file_cmd(None, {"cmd": "commit_files", "files": files})["ok"] is False
 
 
 def test_key_event():
