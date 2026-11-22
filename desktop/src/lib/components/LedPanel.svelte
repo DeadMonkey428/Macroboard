@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
   import { appState, updateConfig } from "$lib/store";
   import type { RGB } from "$lib/leds";
 
@@ -24,12 +22,6 @@
   const hex = (c: RGB | number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
   const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
 
-  let autostart = $state(false);
-  onMount(async () => (autostart = await invoke<boolean>("get_autostart")));
-  async function toggleAutostart() {
-    await invoke("set_autostart", { on: !autostart });
-    autostart = await invoke<boolean>("get_autostart");
-  }
 </script>
 
 {#if leds}
@@ -70,12 +62,7 @@
   </section>
 {/if}
 
-<section>
-  <label class="check">
-    <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
-    Mit Windows starten (im Tray)
-  </label>
-</section>
+
 
 <style>
   section { display: flex; flex-direction: column; gap: 10px; }

@@ -1,0 +1,129 @@
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+  import { appState, lastError } from "$lib/store";
+
+  // --- Firmware ---
+  let bundled: string | null = $state(null);
+  let progress: { done: number; total: number } | null = $state(null);
+  let message = $state("");
+  const board = $derived($appState?.fw ?? null);
+  const outdated = $derived(!!bundled && !!board && board !== bundled);
+
+  onMount(() => {
+    invoke<string | null>("bundled_firmware").then((v) => (bundled = v));
+    invoke<boolean>("get_autostart").then((v) => (autostart = v));
+    const un = listen<{ done: number; total: number }>("fw_progress", (e) => (progress = e.payload));
+    return () => void un.then((f) => f());
+  });
+
+  async function update() {
+    message = "";
+    progress = { done: 0, total: 1 };
+    try {
+      message = await invoke<string>("update_firmware");
+    } catch (e) {
+      lastError.set(String(e));
+    } finally {
+      progress = null;
+    }
+  }
+
+  // --- OLED-Plätze ---
+  let slots: number[] = $state([]);
+  const boardSlots = $derived(JSON.stringify($appState?.oled_slots ?? []));
+  $effect(() => {
+    slots = JSON.parse(boardSlots);
+  });
+  const changed = $derived(JSON.stringify([...slots].sort()) !== boardSlots);
+  const canSlots = $derived(($appState?.proto ?? 0) >= 4 && !$appState?.update_mode);
+  function toggle(k: number) {
+    slots = slots.includes(k) ? slots.filter((s) => s !== k) : [...slots, k].sort();
+  }
+  async function applySlots() {
+    try {
+      await invoke("set_oled_slots", { slots });
+      message = "OLED-Plätze gespeichert – Board startet die Displays neu.";
+    } catch (e) {
+      lastError.set(String(e));
+    }
+  }
+
+  // --- Autostart ---
+  let autostart = $state(false);
+  async function toggleAutostart() {
+    await invoke("set_autostart", { on: !autostart });
+    autostart = await invoke<boolean>("get_autostart");
+  }
+</script>
+
+<section>
+  <h3>Board</h3>
+  <div class="row">
+    <span>Firmware</span>
+    <span class="mono">{board ?? "—"}</span>
+  </div>
+  {#if bundled}
+    <div class="row">
+      <span>In der App</span>
+      <span class="mono">{bundled}</span>
+    </div>
+  {/if}
+  {#if progress}
+    <progress max={progress.total} value={progress.done}></progress>
+  {:else}
+    <button class:primary={outdated} disabled={!bundled} onclick={update}>
+      {outdated ? "⬆ Firmware aktualisieren" : "Firmware neu aufspielen"}
+    </button>
+  {/if}
+  {#if message}<p class="hint ok">{message}</p>{/if}
+  <p class="hint">
+    Läuft das Board nicht mehr: abstecken, <b>Taste 1 halten</b> und einstecken (LEDs pulsieren gelb), dann hier
+    aktualisieren – die App kopiert die Firmware dann direkt aufs Laufwerk.
+  </p>
+</section>
+
+{#if $appState?.connection === "connected"}
+  <section>
+    <h3>OLED-Displays</h3>
+    <div class="slots">
+      {#each Array(9) as _, k}
+        <label class="slot" class:found={$appState?.displays.includes(k)}>
+          <input type="checkbox" checked={slots.includes(k)} disabled={!canSlots} onchange={() => toggle(k)} />
+          {k + 1}
+        </label>
+      {/each}
+    </div>
+    <p class="hint warn">
+      ⚠ Nur Tasten anhaken, an denen wirklich ein Display steckt – ein leerer Platz legt alle Displays bis zum
+      Abstecken lahm.
+    </p>
+    {#if !canSlots}<p class="hint">Braucht Firmware mit Protokoll v4 im Normalbetrieb.</p>{/if}
+    <button class="primary" disabled={!canSlots || !changed} onclick={applySlots}>Übernehmen</button>
+  </section>
+{/if}
+
+<section>
+  <label class="check">
+    <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
+    Mit Windows starten (im Tray)
+  </label>
+</section>
+
+<style>
+  section { display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-dim); }
+  .mono { font-family: var(--font-mono); color: var(--text); }
+  progress { width: 100%; accent-color: var(--accent); }
+  .slots { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+  .slot {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px;
+    padding: 4px 0; border-radius: 6px; background: var(--surface); border: 1px solid var(--border);
+  }
+  .slot.found { border-color: var(--ok); }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+  .warn { color: var(--warn); }
+  .ok { color: var(--ok); }
+  .hint { margin: 0; }
+</style>

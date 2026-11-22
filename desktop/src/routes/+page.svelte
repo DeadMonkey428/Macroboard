@@ -10,6 +10,7 @@
   import KeyEditor from "$lib/components/KeyEditor.svelte";
   import LedPanel from "$lib/components/LedPanel.svelte";
   import StatusPill from "$lib/components/StatusPill.svelte";
+  import BoardPanel from "$lib/components/BoardPanel.svelte";
 
   let selected = $state(0);
   let dropKey: number | null = $state(null);
@@ -70,6 +71,8 @@
       {:else}
         <p class="hint">Sobald das Board verbunden ist, kannst du hier Tasten und Beleuchtung einstellen.</p>
       {/if}
+      <hr />
+      <BoardPanel />
     </aside>
   </div>
 

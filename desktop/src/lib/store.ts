@@ -34,6 +34,9 @@ export interface AppState {
   /** Tasten mit OLED (Protokoll v3) */
   displays: number[];
   update_mode: boolean;
+  /** konfigurierte OLED-Plätze (Protokoll v4) */
+  oled_slots: number[];
+  proto: number | null;
 }
 
 export const appState = writable<AppState | null>(null);
