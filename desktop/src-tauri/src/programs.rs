@@ -1,4 +1,4 @@
-//! Startmenü-Programme auflisten und Programm-Icons als PNG holen.
+//! Programme (shell:AppsFolder inkl. Store-Apps, sonst Startmenü) auflisten und Programm-Icons als PNG holen.
 
 use base64::Engine;
 use std::collections::{HashMap, HashSet};
@@ -24,30 +24,57 @@ pub fn start_menu_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Alle `.lnk`/`.url` unter `roots` (rekursiv), ohne Deinstallieren/Hilfe, je Name einmal, alphabetisch.
+/// Windows-Gesamtliste `shell:AppsFolder` (inkl. Store-Apps); scheitert sie, das Startmenü.
+pub fn all_programs() -> Vec<Program> {
+    match apps_folder() {
+        Some(v) if !v.is_empty() => tidy(v),
+        _ => list_programs(&start_menu_roots()),
+    }
+}
+
+/// Alle `.lnk`/`.url` unter `roots` (rekursiv), aufgeräumt wie [`tidy`].
 pub fn list_programs(roots: &[PathBuf]) -> Vec<Program> {
     let mut files = Vec::new();
     for r in roots {
         walk(r, &mut files);
     }
+    tidy(
+        files
+            .into_iter()
+            .filter_map(|p| {
+                let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+                if ext != "lnk" && ext != "url" {
+                    return None;
+                }
+                let name = p.file_stem()?.to_string_lossy().into_owned();
+                Some(Program { name, path: p.to_string_lossy().into_owned() })
+            })
+            .collect(),
+    )
+}
+
+/// Ohne Deinstallieren/Hilfe, je Name (Groß/klein egal) nur der erste, alphabetisch.
+pub fn tidy(items: Vec<Program>) -> Vec<Program> {
     let mut seen = HashSet::new();
-    let mut out: Vec<Program> = files
+    let mut out: Vec<Program> = items
         .into_iter()
-        .filter_map(|p| {
-            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-            if ext != "lnk" && ext != "url" {
-                return None;
-            }
-            let name = p.file_stem()?.to_string_lossy().into_owned();
-            let low = name.to_lowercase();
-            if FILTER.iter().any(|w| low.contains(w)) || !seen.insert(low) {
-                return None;
-            }
-            Some(Program { name, path: p.to_string_lossy().into_owned() })
+        .filter(|p| {
+            let low = p.name.to_lowercase();
+            !FILTER.iter().any(|w| low.contains(w)) && seen.insert(low)
         })
         .collect();
     out.sort_by_cached_key(|p| p.name.to_lowercase());
     out
+}
+
+#[cfg(windows)]
+pub fn apps_folder() -> Option<Vec<Program>> {
+    win::apps_folder()
+}
+
+#[cfg(not(windows))]
+pub fn apps_folder() -> Option<Vec<Program>> {
+    None
 }
 
 /// Symlink-Ordner werden nicht betreten (file_type folgt ihnen nicht) → keine Schleifen.
@@ -77,13 +104,10 @@ pub fn icon_data_url(path: &str) -> Option<String> {
     v
 }
 
-/// Shell-Icon wie im Explorer (`.lnk` zeigt das Ziel-Icon) als PNG `size`×`size`.
+/// Shell-Icon wie im Explorer (`.lnk` zeigt das Ziel-Icon, `shell:AppsFolder\…` das App-Icon) als PNG `size`×`size`.
 #[cfg(windows)]
 pub fn icon_png(path: &str, size: u32) -> Option<Vec<u8>> {
-    if !Path::new(path).exists() {
-        return None;
-    }
-    let (w, h, rgba) = win::icon_rgba(path)?;
+    let (w, h, rgba) = win::icon_rgba(path, size)?;
     encode(&scale(&rgba, w, h, size), size)
 }
 
@@ -136,14 +160,20 @@ fn encode(rgba: &[u8], size: u32) -> Option<Vec<u8>> {
 
 #[cfg(windows)]
 mod win {
+    use super::Program;
     use std::ptr::null_mut;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, IEnumShellItems, IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIGDN,
+        SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
+    };
+    use windows::core::{HSTRING, PWSTR};
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, HBITMAP,
         HDC, ReleaseDC,
     };
     use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-    use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
 
     // Einmal je Thread; scheitert harmlos, wenn der Thread schon anders initialisiert ist. Kein CoUninitialize.
     thread_local!(static COM: () = {
@@ -151,48 +181,59 @@ mod win {
         unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
     });
 
-    /// (Breite, Höhe, RGBA) des großen Shell-Icons.
-    pub fn icon_rgba(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    fn item(path: &str) -> Option<IShellItem> {
         COM.with(|_| ());
-        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
-        let mut fi = SHFILEINFOW::default();
-        // SAFETY: `wide` nullterminiert, `fi` gültig und groß genug.
-        let r = unsafe {
-            SHGetFileInfoW(wide.as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON)
-        };
-        if r == 0 || fi.hIcon.is_null() {
-            return None;
-        }
-        let mut ii = ICONINFO::default();
-        // SAFETY: hIcon gehört uns und wird hier freigegeben; GetIconInfo legt eigene Kopien der Bitmaps an.
-        let ok = unsafe {
-            let ok = GetIconInfo(fi.hIcon, &mut ii) != 0;
-            DestroyIcon(fi.hIcon);
-            ok
-        };
-        if !ok {
-            return None;
-        }
-        let out = pixels(&ii);
-        // SAFETY: die beiden Bitmaps aus GetIconInfo gehören uns.
+        // SAFETY: gültiger HSTRING, kein Bind-Kontext.
+        unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.ok()
+    }
+
+    fn name(it: &IShellItem, kind: SIGDN) -> Option<String> {
+        // SAFETY: die Shell legt den String mit CoTaskMemAlloc an; wir geben ihn nach dem Kopieren frei.
         unsafe {
-            if !ii.hbmColor.is_null() {
-                DeleteObject(ii.hbmColor);
+            let p: PWSTR = it.GetDisplayName(kind).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as _));
+            s
+        }
+    }
+
+    /// Alle Einträge von `shell:AppsFolder`; Ziel = `shell:AppsFolder\<AUMID>`.
+    pub fn apps_folder() -> Option<Vec<Program>> {
+        let folder = item("shell:AppsFolder")?;
+        // SAFETY: COM-Aufrufe auf gültigen Schnittstellen.
+        let en: IEnumShellItems = unsafe { folder.BindToHandler(None, &BHID_EnumItems) }.ok()?;
+        let mut out = Vec::new();
+        loop {
+            let mut slot = [None];
+            let mut n = 0;
+            // Ende = S_FALSE, das `.ok()` als Erfolg meldet → auf die Anzahl schauen.
+            if unsafe { en.Next(&mut slot, Some(&mut n)) }.is_err() || n == 0 {
+                break;
             }
-            if !ii.hbmMask.is_null() {
-                DeleteObject(ii.hbmMask);
+            let Some(it) = slot[0].take() else { break };
+            if let (Some(name), Some(id)) = (name(&it, SIGDN_NORMALDISPLAY), name(&it, SIGDN_PARENTRELATIVEPARSING)) {
+                out.push(Program { name, path: format!("shell:AppsFolder\\{id}") });
             }
         }
+        Some(out)
+    }
+
+    /// (Breite, Höhe, RGBA) des Shell-Icons, wie der Explorer es zeigt.
+    pub fn icon_rgba(path: &str, size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let f: IShellItemImageFactory = windows::core::Interface::cast(&item(path)?).ok()?;
+        let s = SIZE { cx: size as i32, cy: size as i32 };
+        // SAFETY: die Bitmap gehört uns und wird unten freigegeben.
+        let hbm = unsafe { f.GetImage(s, SIIGBF_ICONONLY) }.ok()?;
+        let out = pixels(hbm.0);
+        // SAFETY: s. o.
+        unsafe { DeleteObject(hbm.0) };
         out
     }
 
-    fn pixels(ii: &ICONINFO) -> Option<(u32, u32, Vec<u8>)> {
-        if ii.hbmColor.is_null() {
-            return None; // ponytail: einfarbige Icons (nur Maske) ausgelassen – im Startmenü praktisch nie
-        }
+    fn pixels(bmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
         let mut bm = BITMAP::default();
         // SAFETY: `bm` ist ein BITMAP der angegebenen Größe.
-        if unsafe { GetObjectW(ii.hbmColor, size_of::<BITMAP>() as i32, (&raw mut bm).cast()) } == 0 {
+        if unsafe { GetObjectW(bmp, size_of::<BITMAP>() as i32, (&raw mut bm).cast()) } == 0 {
             return None;
         }
         let (w, h) = (bm.bmWidth, bm.bmHeight);
@@ -201,17 +242,16 @@ mod win {
         }
         // SAFETY: Bildschirm-DC holen und unten wieder freigeben.
         let dc = unsafe { GetDC(null_mut()) };
-        let color = bits(dc, ii.hbmColor, w, h);
-        let mask = bits(dc, ii.hbmMask, w, h);
+        let px = bits(dc, bmp, w, h);
         // SAFETY: s. o.
         unsafe { ReleaseDC(null_mut(), dc) };
-        let mut px = color?;
-        // Altes Icon ohne Alpha-Kanal: Transparenz aus der Maske (weiß = durchsichtig).
+        let mut px = px?;
+        // Gemessen: GetImage liefert hier gerades (nicht vormultipliziertes) Alpha, wie scale() es erwartet.
         let has_alpha = px.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
-        for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        for p in px.as_chunks_mut::<4>().0 {
             p.swap(0, 2); // BGRA → RGBA
             if !has_alpha {
-                p[3] = if mask.as_ref().is_some_and(|m| m[i * 4] != 0) { 0 } else { 255 };
+                p[3] = 255; // Bitmap ohne Alpha-Kanal: deckend
             }
         }
         Some((w as u32, h as u32, px))
@@ -273,6 +313,53 @@ mod tests {
         assert_eq!(names, ["Alpha", "beta", "Web", "zeta"]);
         assert_eq!(PathBuf::from(&got[0].path), a.join("Tools/Sub/Alpha.LNK"));
         assert_eq!(PathBuf::from(&got[1].path), b.join("beta.lnk"));
+    }
+
+    fn prog(name: &str, path: &str) -> Program {
+        Program { name: name.into(), path: path.into() }
+    }
+
+    #[test]
+    fn tidy_filters_dedupes_and_sorts() {
+        let got = tidy(vec![
+            prog("zeta", "z"),
+            prog("Alpha", "a1"),
+            prog("Foo Uninstall", "x"),
+            prog("Deinstallieren", "x"),
+            prog("ReadMe", "x"),
+            prog("Hilfe", "x"),
+            prog("App HELP", "x"),
+            prog("ALPHA", "a2"), // doppelt (andere Schreibweise) → nur der erste
+            prog("beta", "b"),
+        ]);
+        assert_eq!(got, [prog("Alpha", "a1"), prog("beta", "b"), prog("zeta", "z")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn apps_folder_lists_shell_targets() {
+        let t = std::time::Instant::now();
+        let got = tidy(apps_folder().expect("AppsFolder"));
+        eprintln!("{} Einträge in {:?}", got.len(), t.elapsed());
+        for p in got.iter().filter(|p| p.path.contains('!')).take(5).chain(got.iter().take(3)) {
+            eprintln!("  {} -> {}", p.name, p.path);
+        }
+        assert!(!got.is_empty());
+        assert!(got.iter().any(|p| p.path.starts_with("shell:AppsFolder\\")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn store_app_icon_is_png() {
+        let calc = "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        if !apps_folder().unwrap_or_default().iter().any(|p| p.path == calc) {
+            eprintln!("Rechner nicht installiert – übersprungen");
+            return;
+        }
+        let png = icon_png(calc, 48).expect("Icon");
+        assert_eq!(&png[..4], &[137, 80, 78, 71]);
+        let (w, h, rgba) = win::icon_rgba(calc, 48).unwrap();
+        assert!(w > 0 && h > 0 && rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0), "nicht komplett durchsichtig");
     }
 
     #[cfg(windows)]

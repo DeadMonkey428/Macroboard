@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(plan_launch(&act(r"\\nas\share\x.bat", "")).unwrap().dir.as_deref(), Some(r"\\nas\share\"));
         assert_eq!(plan_launch(&act(r"C:\x.exe", "")).unwrap().dir.as_deref(), Some(r"C:\"));
         // URLs, Shell-Adressen und bloße Programmnamen: kein Arbeitsverzeichnis
-        for t in ["https://example.com/setup.exe", "ms-settings:", "calc.exe"] {
+        for t in ["https://example.com/setup.exe", "ms-settings:", "calc.exe", r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"] {
             assert_eq!(plan_launch(&act(t, "")).unwrap(), launch(t, "", None), "{t}");
         }
     }
