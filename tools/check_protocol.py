@@ -57,7 +57,18 @@ def run(c):
     check("get_config", len(orig.get("keys", [])) == 9 and isinstance(orig.get("leds"), dict), orig)
     with open(BACKUP, "w") as f:
         json.dump(orig, f)
+    try:
+        _checks(c, orig)
+    except BaseException:
+        # Abbruch mitten im Lauf: Test-Config nicht im RAM des Boards stehen lassen
+        try:
+            c.set_config(orig, save=False)
+        except Exception:
+            pass
+        raise
 
+
+def _checks(c, orig):
     test = copy.deepcopy(orig)
     test["keys"][8] = {"type": "combo", "codes": [224, 225, 16]}
     test["keys"][7] = {"type": "consumer", "code": 233}
