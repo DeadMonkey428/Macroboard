@@ -134,7 +134,11 @@ def bus_scan(i2c):
 oleds = {}
 # Nur Plätze mit Display ansprechen (settings.toml: MACROBOARD_OLEDS = "1,2,3,4,5"). Einen leeren
 # Mux-Kanal auszuwählen legt den Multiplexer bis zum nächsten Stromzyklus lahm (am Prototyp gemessen).
-slots = icons_store.parse_oled_slots(os.getenv("MACROBOARD_OLEDS", "1,2,3,4,5"))
+try:
+    slots = icons_store.parse_oled_slots(os.getenv("MACROBOARD_OLEDS", "1,2,3,4,5"))
+except Exception as e:  # kaputte settings.toml darf den Start nie verhindern
+    print("MACROBOARD_OLEDS unlesbar:", e)
+    slots = []
 # ponytail: OLEDs optional – Boards ohne Mux/Displays laufen ohne sie weiter.
 # Wichtig: Die Mux-Bibliothek lässt bei einem I²C-Fehler in try_lock die Bus-Sperre stehen → jeder weitere
 # Zugriff würde ewig warten und das Board hinge beim Start. Darum Mux vorher prüfen und nach Fehlern entsperren.
