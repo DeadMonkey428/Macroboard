@@ -19,6 +19,9 @@ export interface OledDoc {
   text: string;
   textSize: number; // 8–20 px
   align: "left" | "center" | "right";
+  /** freie Textposition (oben links); null = automatisch nach `align` */
+  textX: number | null;
+  textY: number | null;
   invert: boolean;
   /** Base64 von 2880 Bytes: 0 = unverändert, 1 = Pixel an, 2 = Pixel aus; "" = keine Änderungen */
   paint: string;
@@ -37,6 +40,8 @@ export function normalizeDoc(d: Partial<OledDoc> | null | undefined): OledDoc {
     text: typeof x.text === "string" ? x.text : "",
     textSize: clamp(x.textSize, 8, 20, 11),
     align: x.align === "center" || x.align === "right" ? x.align : "left",
+    textX: x.textX == null ? null : clamp(x.textX, -40, W, 0),
+    textY: x.textY == null ? null : clamp(x.textY, -20, H, 0),
     invert: x.invert === true,
     paint: typeof x.paint === "string" ? x.paint : "",
   };
@@ -79,4 +84,20 @@ export function pagesToBits(pages: Uint8Array): Uint8Array {
   const out = new Uint8Array(PIXELS);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = (pages[(y >> 3) * W + x] >> (y & 7)) & 1;
   return out;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const inside = (r: Rect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
+/** Welches Element liegt unter dem Punkt (in OLED-Pixeln)? Text liegt über dem Icon. */
+export function hitElement(doc: OledDoc, textRect: Rect | null, x: number, y: number): "text" | "icon" | null {
+  if (textRect && doc.text.trim() && inside(textRect, x, y)) return "text";
+  if (doc.icon && inside({ x: doc.iconX, y: doc.iconY, w: doc.iconSize, h: doc.iconSize }, x, y)) return "icon";
+  return null;
 }

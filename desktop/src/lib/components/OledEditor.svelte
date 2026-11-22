@@ -5,8 +5,8 @@
   import { keyFace } from "$lib/labels";
   import { iconFor } from "$lib/icons";
   import { H, W, toBase64 } from "$lib/oled";
-  import { PIXELS, decodePaint, encodePaint, normalizeDoc, type OledDoc } from "$lib/oledDoc";
-  import { finish, renderBase } from "$lib/oledRender";
+  import { PIXELS, decodePaint, encodePaint, hitElement, normalizeDoc, type OledDoc, type Rect } from "$lib/oledDoc";
+  import { finish, renderLayout } from "$lib/oledRender";
   import IconPicker from "./IconPicker.svelte";
 
   let { index, onclose }: { index: number; onclose: () => void } = $props();
@@ -29,9 +29,12 @@
   let doc: OledDoc = $state(initialDoc());
   let base: Uint8Array = $state(new Uint8Array(PIXELS)); // Icon + Text, ohne Pixel-Änderungen
   let paint: Uint8Array = $state(decodePaint(doc.paint));
-  let tool: "pen" | "eraser" = $state("pen");
+  let tool: "move" | "pen" | "eraser" = $state("move");
   let picking = $state(false);
   let canvas: HTMLCanvasElement;
+  let textRect: Rect | null = $state(null);
+  let selected: "icon" | "text" | null = $state(null);
+  let hover: "icon" | "text" | null = $state(null);
 
   onMount(() => {
     iconFor(action?.target).then((u) => (appIcon = u));
@@ -41,12 +44,17 @@
   const layout = $derived(JSON.stringify({ ...doc, paint: "", invert: false }) + appIcon);
   $effect(() => {
     layout;
-    renderBase(doc, appIcon).then((b) => (base = b));
+    renderLayout(doc, appIcon).then((r) => {
+      base = r.bits;
+      textRect = r.textRect;
+    });
   });
 
   const result = $derived(finish(base, { ...doc, paint: encodePaint(paint) }));
 
-  // Vergrößerte Ansicht mit Pixelraster
+  const iconRect = $derived(doc.icon ? { x: doc.iconX, y: doc.iconY, w: doc.iconSize, h: doc.iconSize } : null);
+
+  // Vergrößerte Ansicht mit Pixelraster + Rahmen um angefasstes/überfahrenes Element
   $effect(() => {
     const ctx = canvas?.getContext("2d");
     if (!ctx) return;
@@ -55,27 +63,102 @@
     ctx.fillRect(0, 0, W * ZOOM, H * ZOOM);
     ctx.fillStyle = "#bfe3ff";
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bits[y * W + x]) ctx.fillRect(x * ZOOM, y * ZOOM, ZOOM - 1, ZOOM - 1);
+    if (tool !== "move") return;
+    for (const [el, r] of [["icon", iconRect], ["text", textRect]] as const) {
+      if (!r || (el !== selected && el !== hover)) continue;
+      ctx.setLineDash(el === selected ? [6, 4] : [2, 4]);
+      ctx.strokeStyle = el === selected ? "#ff2e88" : "#7c5cff";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x * ZOOM - 2, r.y * ZOOM - 2, r.w * ZOOM + 4, r.h * ZOOM + 4);
+      ctx.setLineDash([]);
+    }
   });
 
-  // --- Pixel-Werkzeuge ---
-  let drawing = false;
-  function paintAt(e: PointerEvent) {
+  /** Mausposition in OLED-Pixeln */
+  function at(e: PointerEvent | WheelEvent): [number, number] {
     const r = canvas.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * W);
-    const y = Math.floor(((e.clientY - r.top) / r.height) * H);
+    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+  }
+
+  // --- Verschieben (Ziehen), Größe (Mausrad), Pfeiltasten ---
+  function moveBy(el: "icon" | "text", dx: number, dy: number) {
+    if (el === "icon") {
+      doc.iconX = Math.round(doc.iconX + dx);
+      doc.iconY = Math.round(doc.iconY + dy);
+    } else if (textRect) {
+      // erster Zug am Text: von der automatischen auf eine freie Position wechseln
+      doc.textX = Math.round((doc.textX ?? textRect.x) + dx);
+      doc.textY = Math.round((doc.textY ?? textRect.y) + dy);
+    }
+  }
+  function resizeBy(el: "icon" | "text", d: number) {
+    if (el === "icon") doc.iconSize = Math.min(40, Math.max(8, doc.iconSize + d));
+    else doc.textSize = Math.min(20, Math.max(8, doc.textSize + d));
+  }
+
+  // --- Pixel-Werkzeuge ---
+  function paintAt(e: PointerEvent) {
+    const [fx, fy] = at(e);
+    const x = Math.floor(fx);
+    const y = Math.floor(fy);
     if (x < 0 || y < 0 || x >= W || y >= H) return;
-    const wantOn = tool === "pen";
     // Stift wirkt auf das Sichtbare: bei invertiertem Bild intern umgekehrt
-    const value = wantOn !== doc.invert ? 1 : 2;
+    const value = (tool === "pen") !== doc.invert ? 1 : 2;
     if (paint[y * W + x] !== value) {
       const next = paint.slice();
       next[y * W + x] = value;
       paint = next;
     }
   }
-  const down = (e: PointerEvent) => { drawing = true; canvas.setPointerCapture(e.pointerId); paintAt(e); };
-  const move = (e: PointerEvent) => drawing && paintAt(e);
-  const up = () => (drawing = false);
+
+  let drag: { el: "icon" | "text"; x: number; y: number } | null = null;
+  let drawing = false;
+  function down(e: PointerEvent) {
+    canvas.setPointerCapture(e.pointerId);
+    if (tool !== "move") {
+      drawing = true;
+      paintAt(e);
+      return;
+    }
+    const [x, y] = at(e);
+    selected = hitElement(doc, textRect, x, y);
+    if (selected) drag = { el: selected, x, y };
+  }
+  function move(e: PointerEvent) {
+    if (drawing) return paintAt(e);
+    const [x, y] = at(e);
+    if (drag) {
+      const dx = Math.round(x - drag.x);
+      const dy = Math.round(y - drag.y);
+      if (dx || dy) {
+        moveBy(drag.el, dx, dy);
+        drag = { ...drag, x: drag.x + dx, y: drag.y + dy };
+      }
+    } else if (tool === "move") {
+      hover = hitElement(doc, textRect, x, y);
+    }
+  }
+  function up() {
+    drawing = false;
+    drag = null;
+  }
+  function wheel(e: WheelEvent) {
+    if (tool !== "move") return;
+    const [x, y] = at(e);
+    const el = hitElement(doc, textRect, x, y) ?? selected;
+    if (!el) return;
+    e.preventDefault();
+    selected = el;
+    resizeBy(el, e.deltaY < 0 ? 1 : -1);
+  }
+  function keydown(e: KeyboardEvent) {
+    if (!selected || tool !== "move" || (e.target as HTMLElement).closest("input, textarea")) return;
+    const step = e.shiftKey ? 5 : 1;
+    const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
+    if (!d) return;
+    e.preventDefault();
+    moveBy(selected, d[0], d[1]);
+  }
 
   // --- Bild importieren ---
   function importImage(e: Event) {
@@ -101,6 +184,8 @@
   }
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="dialog">
     <header>
@@ -110,14 +195,19 @@
 
     <div class="body">
       <div class="left">
-        <canvas bind:this={canvas} width={W * ZOOM} height={H * ZOOM}
-          onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}></canvas>
+        <canvas bind:this={canvas} width={W * ZOOM} height={H * ZOOM} class:movetool={tool === "move"}
+          class:grab={tool === "move" && hover} onpointerdown={down} onpointermove={move} onpointerup={up}
+          onpointercancel={up} onpointerleave={() => (hover = null)} onwheel={wheel}></canvas>
         <div class="tools">
+          <button class:active={tool === "move"} onclick={() => (tool = "move")}>✋ Verschieben</button>
           <button class:active={tool === "pen"} onclick={() => (tool = "pen")}>✏️ Stift</button>
           <button class:active={tool === "eraser"} onclick={() => (tool = "eraser")}>🧽 Radierer</button>
           <button class:active={doc.invert} onclick={() => (doc.invert = !doc.invert)}>◐ Invertieren</button>
           <button onclick={() => (paint = new Uint8Array(PIXELS))}>Pixel-Änderungen löschen</button>
         </div>
+        <p class="hint">
+          {tool === "move" ? "Icon oder Text ziehen · Mausrad = Größe · Pfeiltasten = 1 px (mit Shift 5 px)" : "Klicken und ziehen zum Malen"}
+        </p>
         <p class="hint">Originalgröße:</p>
         <img class="actual" alt="" src={(() => {
           const c = document.createElement("canvas"); c.width = W; c.height = H;
@@ -146,8 +236,6 @@
               oninput={(e) => (doc.icon = e.currentTarget.value ? { kind: "emoji", char: e.currentTarget.value } : null)} />
           </div>
           <label>Größe <input type="range" min="8" max="40" bind:value={doc.iconSize} /></label>
-          <label>Links/rechts <input type="range" min="-20" max={W} bind:value={doc.iconX} /></label>
-          <label>Oben/unten <input type="range" min="-20" max={H} bind:value={doc.iconY} /></label>
         </section>
 
         <section>
@@ -155,9 +243,9 @@
           <textarea rows="2" placeholder="Beschriftung (max. 2 Zeilen)" bind:value={doc.text}></textarea>
           <label>Schriftgröße <input type="range" min="8" max="20" bind:value={doc.textSize} /></label>
           <div class="seg">
-            <button class:active={doc.align === "left"} onclick={() => (doc.align = "left")}>⬅ Links</button>
-            <button class:active={doc.align === "center"} onclick={() => (doc.align = "center")}>⬌ Mitte</button>
-            <button class:active={doc.align === "right"} onclick={() => (doc.align = "right")}>➡ Rechts</button>
+            <button class:active={doc.align === "left" && doc.textX == null} onclick={() => { doc.align = "left"; doc.textX = null; doc.textY = null; }}>⬅ Links</button>
+            <button class:active={doc.align === "center" && doc.textX == null} onclick={() => { doc.align = "center"; doc.textX = null; doc.textY = null; }}>⬌ Mitte</button>
+            <button class:active={doc.align === "right" && doc.textX == null} onclick={() => { doc.align = "right"; doc.textX = null; doc.textY = null; }}>➡ Rechts</button>
           </div>
         </section>
       </div>
@@ -187,6 +275,8 @@
   .spacer { flex: 1; }
   .body { display: grid; grid-template-columns: auto 1fr; gap: 18px; padding: 18px; overflow-y: auto; }
   .left { display: flex; flex-direction: column; gap: 10px; }
+  canvas.movetool { cursor: default; }
+  canvas.grab { cursor: grab; }
   canvas { width: 576px; height: 320px; cursor: crosshair; border-radius: 6px; box-shadow: 0 0 0 1px #000, 0 0 24px rgba(124, 92, 255, 0.3); touch-action: none; }
   .actual { width: 72px; height: 40px; image-rendering: pixelated; border: 1px solid var(--border); }
   .tools, .seg { display: flex; flex-wrap: wrap; gap: 6px; }
