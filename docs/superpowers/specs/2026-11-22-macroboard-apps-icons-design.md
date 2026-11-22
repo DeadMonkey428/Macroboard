@@ -59,3 +59,21 @@ Programme auf Tasten legen soll so bequem werden wie beim Stream Deck – und an
 - Genaue Gestaltung der Programmliste und der OLED-Vorschau im Rahmen von „Neon dunkel“.
 - Schriftgröße/Zeilenumbruch der OLED-Beschriftung.
 - Wahl zwischen `IShellItemImageFactory` und `SHGetFileInfo`, solange `.exe`, `.lnk`, Dateien und Ordner ein Icon bekommen.
+
+## Nachtrag (Toms Wünsche, freigegeben)
+
+### Store-Apps in der Programmliste
+- Quelle statt Startmenü-Ordnern: die Windows-Gesamtliste `shell:AppsFolder` (enthält Store-Apps wie WhatsApp/Spotify und alle Startmenü-Programme). Eine Liste, keine Doppelten, alphabetisch, Deinstallations-/Hilfe-Einträge weiterhin gefiltert.
+- Ziel einer Taste: `shell:AppsFolder\<AppUserModelID>` (Start per ShellExecute). Icons für diese Ziele ebenfalls über die Shell.
+
+### OLED-Plätze aus der App (Protokoll v4)
+- `hello` zusätzlich `"oled_slots":[…]` (laut `settings.toml` konfigurierte Plätze; `displays` = davon tatsächlich gefundene).
+- `{"cmd":"set_oled_slots","slots":[0,1,2,3,4]}` → Firmware schreibt `MACROBOARD_OLEDS` in `settings.toml` (übrige Zeilen bleiben), antwortet `{"ok":true}` und lädt sich danach neu. Fehler: ungültige Plätze, `update_mode`.
+- App: Bereich „OLED-Displays“ mit 9 Häkchen + Warnhinweis (leerer Platz legt die Displays bis zum Abstecken lahm).
+
+### Firmware-Update aus der App (Protokoll v4)
+- `{"cmd":"write_file","path":"main.py","offset":0,"data":"<Base64, ≤ 1024 Bytes roh>"}` → `{"ok":true,"size":<Bytes in .new>}`. `offset 0` legt `<path>.new` neu an, sonst muss `offset` = aktuelle Größe sein.
+- `{"cmd":"commit_files","files":[{"path":"main.py","size":123,"crc32":456}]}` → prüft alle `.new` (Größe, CRC32); nur wenn alle stimmen: alte Datei → `.bak`, `.new` → Datei; `{"ok":true}`, danach Neustart. Sonst Fehler, nichts wird ersetzt.
+- Erlaubte Pfade: `main.py`, `boot.py`, `protocol.py`, `engine.py`, `leds.py`, `icons_store.py`, `files.py`, `font5x8.bin`, `lib/…` (keine `..`, kein absoluter Pfad). Nie `settings.toml`, `code.py`, `/icons`.
+- Im Update-Modus: Fehler `update_mode` → App kopiert stattdessen direkt aufs dann beschreibbare Laufwerk CIRCUITPY (Notfallweg; ebenso für Boards mit Protokoll < 4, deren Laufwerk ohnehin beschreibbar ist).
+- App bringt die Firmware-Dateien als Ressourcen mit, vergleicht `hello.fw` mit der mitgelieferten Version und bietet „Firmware aktualisieren“ mit Fortschritt an. CircuitPython selbst (`.uf2`) bleibt außen vor.
