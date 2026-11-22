@@ -37,23 +37,14 @@ WIDTH = 72
 HEIGHT = 40
 
 
-def draw_icon_inverted(oled, icon_data, width, height, x_offset=0, y_offset=0):
-    """Zeichnet ein 1-Bit-Icon (MSB-first) normal auf das OLED."""
+def draw_icon(oled, icon_data, width, height):
+    """Zeichnet ein 1-Bit-Icon (MSB-first, gesetztes Bit = Pixel an). Langsam (~0,6 s) –
+    nur beim Start bzw. wenn sich das Icon ändert, nie bei Tastendrücken."""
     bytes_per_row = (width + 7) // 8
     for row in range(height):
         for col in range(width):
             bit = icon_data[row * bytes_per_row + (col // 8)] & (1 << (7 - (col % 8)))
-            oled.pixel(x_offset + col, y_offset + row, 1 if bit else 0)
-    oled.show()
-
-
-def draw_icon(oled, icon_data, width, height, x_offset=0, y_offset=0):
-    """Zeichnet ein 1-Bit-Icon (MSB-first) invertiert auf das OLED."""
-    bytes_per_row = (width + 7) // 8
-    for row in range(height):
-        for col in range(width):
-            bit = icon_data[row * bytes_per_row + (col // 8)] & (1 << (7 - (col % 8)))
-            oled.pixel(x_offset + col, y_offset + row, 0 if bit else 1)
+            oled.pixel(col, row, 1 if bit else 0)
     oled.show()
 
 
@@ -66,7 +57,7 @@ try:
     tca = adafruit_tca9548a.TCA9548A(i2c, 0x70)
     for i in range(len(icon_list)):
         oled = adafruit_ssd1306.SSD1306_I2C(width=WIDTH, height=HEIGHT, i2c=tca[i], addr=0x3c)
-        draw_icon_inverted(oled, icon_list[i], WIDTH, HEIGHT)
+        draw_icon(oled, icon_list[i], WIDTH, HEIGHT)
         displays.append(oled)
         print("OLED Display {} initialisiert".format(i + 1))
 except (RuntimeError, ValueError, OSError) as e:
@@ -180,7 +171,9 @@ def tick():
                 consumer.release()
         if i < len(displays) and inverted[i] != state:
             inverted[i] = state
-            (draw_icon if state else draw_icon_inverted)(displays[i], icon_list[i], WIDTH, HEIGHT)
+            # Hardware-Invertierung: ein I²C-Befehl (0 ms) statt Neuzeichnen (575 ms gemessen) –
+            # sonst gingen schnelle Tastendrücke auf Tasten mit OLED verloren
+            displays[i].invert(state)
 
     for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
         consumer.release()
