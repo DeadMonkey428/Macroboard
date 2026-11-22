@@ -223,7 +223,7 @@ impl Shared {
         let drive = fwupdate::find_circuitpy_drive()
             .ok_or("Kein beschreibbares CIRCUITPY-Laufwerk. Board abstecken, Taste 1 halten und wieder einstecken.")?;
         let n = fwupdate::copy_to_drive(dir, &drive, &progress)?;
-        Ok(format!("{n} Dateien nach {drive} kopiert – Board startet neu."))
+        Ok(format!("{n} Dateien nach {drive} kopiert. Jetzt Board ab- und wieder anstecken (ohne Taste 1), damit die neue Firmware im Normalbetrieb startet."))
     }
 
     pub fn rescan(&self) {
