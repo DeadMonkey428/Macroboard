@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { ask } from "@tauri-apps/plugin-dialog";
   import { appState, lastError } from "$lib/store";
 
   // --- Firmware ---
@@ -38,8 +39,25 @@
   });
   const changed = $derived(JSON.stringify([...slots].sort()) !== boardSlots);
   const canSlots = $derived(($appState?.proto ?? 0) >= 4 && !$appState?.update_mode);
-  function toggle(k: number) {
-    slots = slots.includes(k) ? slots.filter((s) => s !== k) : [...slots, k].sort();
+  async function toggle(k: number, box: HTMLInputElement) {
+    if (slots.includes(k)) {
+      slots = slots.filter((s) => s !== k);
+      return;
+    }
+    // Platz ohne erkanntes Display: ein leerer Mux-Kanal legt alle Displays am Multiplexer lahm
+    if (!$appState?.displays.includes(k)) {
+      const ok = await ask(
+        `An Taste ${k + 1} wurde bisher kein Display erkannt.\n\nSteckt dort wirklich eins? Ein leerer Platz legt alle ` +
+          `Displays am Multiplexer lahm – sie bleiben dann dunkel, bis du den Haken wieder entfernst und das Board ` +
+          `ab- und ansteckst.`,
+        { title: "OLED-Platz aktivieren?", kind: "warning", okLabel: "Ja, Display steckt", cancelLabel: "Abbrechen" },
+      );
+      if (!ok) {
+        box.checked = false;
+        return;
+      }
+    }
+    slots = [...slots, k].sort();
   }
   async function applySlots() {
     try {
@@ -90,14 +108,15 @@
     <div class="slots">
       {#each Array(9) as _, k}
         <label class="slot" class:found={$appState?.displays.includes(k)}>
-          <input type="checkbox" checked={slots.includes(k)} disabled={!canSlots} onchange={() => toggle(k)} />
+          <input type="checkbox" checked={slots.includes(k)} disabled={!canSlots} onchange={(e) => toggle(k, e.currentTarget)} />
           {k + 1}
         </label>
       {/each}
     </div>
     <p class="hint warn">
-      ⚠ Nur Tasten anhaken, an denen wirklich ein Display steckt – ein leerer Platz legt alle Displays bis zum
-      Abstecken lahm.
+      ⚠ Nur Tasten anhaken, an denen wirklich ein Display steckt. Ein leerer Platz legt die Displays am
+      Multiplexer lahm (Board läuft weiter) – dann Haken entfernen, übernehmen und Board ab- und anstecken.
+      Grün umrandet = Display erkannt.
     </p>
     {#if !canSlots}<p class="hint">Braucht Firmware mit Protokoll v4 im Normalbetrieb.</p>{/if}
     <button class="primary" disabled={!canSlots || !changed} onclick={applySlots}>Übernehmen</button>

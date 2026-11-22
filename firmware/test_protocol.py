@@ -169,7 +169,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[]) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (4, "circuitpython-0.6")
+    assert (HELLO["proto"], HELLO["fw"]) == (4, "circuitpython-0.7")
 
 
 def test_get_config():

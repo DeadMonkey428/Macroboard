@@ -50,7 +50,7 @@ class IconStore:
         """Icon oder None (fehlt, falsche Länge, Lesefehler) – nie eine Ausnahme."""
         try:
             with open(self.path(key), "rb") as f:
-                data = f.read()
+                data = f.read(ICON_BYTES + 1)  # nie eine riesige Datei in den RAM lesen
         except OSError:
             return None
         return data if len(data) == ICON_BYTES else None

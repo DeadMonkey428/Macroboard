@@ -112,14 +112,35 @@ class Icons:
             f.write(text)
 
     def show(self, key, data):
-        show_icon(self.oleds[key], data)
+        oled_call(key, show_icon, data)
 
     def save(self, key, data):
         return self.store.save(key, data)
 
     def clear(self, key):
         self.store.clear(key)
-        show_number(self.oleds[key], key)
+        oled_call(key, show_number, key)
+
+
+def oled_call(key, fn, *args):
+    """Jeder OLED-Zugriff abgesichert: bei einem Fehler Bus-Sperre lösen und das Display weglassen.
+    Sonst hielte die Mux-Bibliothek die Sperre und der nächste Zugriff würde ewig warten (Board hängt)."""
+    oled = oleds.get(key)
+    if oled is None:
+        return False
+    try:
+        fn(oled, *args)
+        return True
+    except Exception as e:
+        print("OLED an Taste", key + 1, "entfernt:", repr(e))
+        try:
+            i2c.unlock()
+        except Exception:
+            pass
+        oleds.pop(key, None)
+        if key in icons.displays:
+            icons.displays.remove(key)
+        return False
 
 
 def bus_scan(i2c):
@@ -160,6 +181,21 @@ try:
                 i2c.unlock()  # falls die Bibliothek die Sperre nach dem Fehler hält
             except Exception:
                 pass
+    # Ein falsch angehakter leerer Platz kann den Mux bei der Suche lahmlegen. Dann alle Mux-Displays
+    # weglassen statt beim ersten Zeichnen abzustürzen (Board bliebe sonst bei jedem Einstecken tot).
+    if any(k < 8 for k in oleds):
+        try:
+            i2c.unlock()
+        except Exception:
+            pass
+        try:
+            mux_ok = MUX_ADDR in bus_scan(i2c)
+        except Exception:
+            mux_ok = False
+        if not mux_ok:
+            print("Multiplexer antwortet nicht mehr – leerer OLED-Platz angehakt? Mux-Displays weggelassen.")
+            for k in [k for k in oleds if k < 8]:
+                oleds.pop(k)
 except (RuntimeError, ValueError, OSError) as e:
     print("OLEDs übersprungen:", e)
 icons = Icons(oleds, slots)
@@ -176,12 +212,12 @@ if not UPDATE_MODE:
         print("Update erfolgreich – neue Firmware läuft.")
     except OSError:
         pass
-for key, oled in oleds.items():
+for key in list(oleds):
     data = icons.store.load(key)
     if data:
-        show_icon(oled, data)
+        oled_call(key, show_icon, data)
     else:
-        show_number(oled, key)
+        oled_call(key, show_number, key)
 print("OLEDs an Taste:", [k + 1 for k in icons.displays], "Update-Modus" if UPDATE_MODE else "")
 
 # ---------------------------------------------
@@ -313,7 +349,7 @@ def tick():
         if i in oleds:
             # Hardware-Invertierung: ein I²C-Befehl (0 ms) statt Neuzeichnen (575 ms gemessen) –
             # sonst gingen schnelle Tastendrücke auf Tasten mit OLED verloren
-            oleds[i].invert(state)
+            oled_call(i, lambda o, on: o.invert(on), state)
 
     for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
         consumer.release()
