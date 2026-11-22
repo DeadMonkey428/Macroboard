@@ -1,3 +1,6 @@
+#[allow(dead_code)] // ponytail: wired up in a later task
+mod autosave;
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
