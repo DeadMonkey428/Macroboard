@@ -87,10 +87,14 @@
   let target = $state("");
   let args = $state("");
   let label = $state("");
+  // Nur neu befüllen, wenn sich Taste oder Aktion *inhaltlich* ändern – jedes Zustands-Update aus Rust
+  // liefert ein neues Objekt, das sonst halb eingetippten Text überschreiben würde.
+  const actionKey = $derived(`${index}|${JSON.stringify(action ?? null)}`);
   $effect(() => {
-    target = action?.target ?? "";
-    args = action?.args ?? "";
-    label = action?.label ?? "";
+    const a = JSON.parse(actionKey.slice(actionKey.indexOf("|") + 1)) as Action | null;
+    target = a?.target ?? "";
+    args = a?.args ?? "";
+    label = a?.label ?? "";
   });
   function saveAction() {
     if (entry.type !== "host") setEntry({ type: "host" });
