@@ -4,7 +4,8 @@ import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 1, "fw": "circuitpython-0.1", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 2, "fw": "circuitpython-0.2", "keys": 9}
+EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
 EFFECTS = ("off", "static", "rainbow", "breathe")
 _MAGIC = b"MB\x01"
@@ -35,8 +36,8 @@ def _entry(e, i):
     if not isinstance(e, dict):
         raise ValueError("keys[%d] muss ein Objekt sein" % i)
     t = e.get("type")
-    if t == "none":
-        return {"type": "none"}
+    if t in ("none", "host"):  # host: Board drückt nichts, nur Ereignis an die PC-App
+        return {"type": t}
     if t == "consumer":
         return {"type": "consumer", "code": _int(e.get("code"), 1, 1023, "keys[%d].code" % i)}
     if t == "combo":
@@ -146,7 +147,11 @@ def error_response(text):
     return _resp({"ok": False, "error": text})
 
 
-def handle_line(line, config):
+def key_event(i, down):
+    return _resp({"event": "key", "key": i, "down": down})
+
+
+def handle_line(line, config, time_ms=0):
     """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)"""
     try:
         msg = json.loads(bytes(line).decode("utf-8"))
@@ -156,7 +161,9 @@ def handle_line(line, config):
         return error_response("Nachricht muss ein Objekt sein"), None, False
     cmd = msg.get("cmd")
     if cmd == "hello":
-        return _resp(HELLO), None, False
+        hello = dict(HELLO)
+        hello["time_ms"] = time_ms
+        return _resp(hello), None, False
     if cmd == "get_config":
         return _resp({"ok": True, "config": config}), None, False
     if cmd == "set_config":

@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v1
+# MacroBoard Protokoll v2
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":1,"fw":"circuitpython-0.1","keys":9}` |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":2,"fw":"circuitpython-0.2","keys":9,"time_ms":12345}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -45,15 +45,18 @@ Regeln:
 - `leds` fehlt in `set_config` → LED-Einstellungen bleiben unverändert. Fehlt `keys` → Belegung bleibt unverändert. So kann die App LED-Vorschau senden, ohne die Belegung mitzuschicken.
 - `combo.codes`: 1–8 Einträge, jeder 4–231 (0x04–0xE7), ohne Doppelte. Höchstens 6 davon außerhalb 224–231 (Modifier).
 - `consumer.code`: 1–1023.
+- `{"type":"host"}` (v2): Das Board drückt nichts, es meldet die Taste nur per Ereignis. Was passiert, entscheidet die PC-App.
 - Unbekannte Felder (in Einträgen, in `leds`, auf oberster Ebene) werden angenommen und **verworfen**: `get_config` liefert nur die Felder aus v1 zurück. Unbekannter `type` oder `effect` → Fehler. (Entscheidung beim Entwurf; das Prüfskript testet es.)
 
 ## Verhalten beim Tastendruck
 
-- Taste runter → alle Codes in Listenreihenfolge drücken; Taste hoch → alle loslassen. Halten = gehalten (Wiederholung macht das Betriebssystem). Gilt für `combo` und `consumer`.
+- Taste runter → alle Codes in Listenreihenfolge drücken; Taste hoch → alle loslassen.
 - Halten zwei Tasten denselben Code (z. B. beide Strg), wird er erst losgelassen, wenn die letzte dieser Tasten losgelassen ist (Zähler pro Code).
-- Das ersetzt die bisherige Logik „Aktion beim Loslassen“ und die eigene Wiederholung bei langem Druck. (Prüfen in der Umsetzung: Wiederholt Windows Lauter/Leiser beim Halten selbst? Falls nicht: Wiederholung für `consumer` in der Firmware nachrüsten, ohne Protokolländerung.)
+- Lauter (233) und Leiser (234) wiederholt das Board beim Halten selbst: nach 500 ms alle 100 ms erneut antippen. Andere Medientasten wiederholen nicht.
+- Einschränkung: Werden zwei verschiedene Medientasten gleichzeitig gehalten, lässt das Loslassen einer beide los (HID-Consumer-Report hat nur einen Platz).
 
-## Für später reserviert (nicht in v1 umsetzen)
+## Ereignisse (v2)
 
-- Ereignisse vom Board an die App, z. B. `{"event":"key","key":3,"down":true}` für Soundboard und Makros. Nachrichten mit `event` statt `ok` sind Ereignisse; die App muss in v1 keine erwarten.
-
+- Bei jedem Wechsel jeder Taste (alle Typen) sendet das Board `{"event":"key","key":<0-8>,"down":true|false}` als eigene Zeile.
+- Nur wenn der Datenkanal am PC geöffnet ist (DTR gesetzt). Schreiben blockiert nie lange; geht eine Zeile verloren, wird sie nicht wiederholt.
+- Ereignisse können zwischen Anfrage und Antwort eintreffen. Antworten erkennt man an `"ok"`, Ereignisse an `"event"`. Die Reihenfolge der Antworten bleibt strikt.

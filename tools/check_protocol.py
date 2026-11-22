@@ -3,6 +3,7 @@
     python tools/check_protocol.py [--port COM14]
     python tools/check_protocol.py --persist          (Markierung speichern)
     python tools/check_protocol.py --persist-check    (nach Ab-/Anstecken: prüfen + Original zurück)
+    python tools/check_protocol.py --events [SEK]     (Hand-Test: Tastenereignisse anzeigen)
 """
 import argparse
 import copy
@@ -11,9 +12,9 @@ import os
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
+import time
 
-from macroboard_app.client import BoardClient, BoardError, ConnectionLost, find_board  # noqa: E402
+from macroboard_client import BoardClient, BoardError, ConnectionLost, find_board
 
 BACKUP = os.path.join(tempfile.gettempdir(), "macroboard_check_backup.json")
 MARKER = {"type": "combo", "codes": [104]}  # F13 auf Taste 9
@@ -51,8 +52,10 @@ def connect(port):
 
 def run(c):
     h = c.hello()
-    check("hello", h.get("device") == "macroboard" and h.get("proto") == 1 and h.get("keys") == 9
+    check("hello v2", h.get("device") == "macroboard" and h.get("proto") == 2 and h.get("keys") == 9
           and isinstance(h.get("fw"), str), h)
+    t = h.get("time_ms")
+    check("hello time_ms 0..191999", type(t) is int and 0 <= t < 192000, t)
 
     orig = c.get_config()
     check("get_config", len(orig.get("keys", [])) == 9 and isinstance(orig.get("leds"), dict), orig)
@@ -71,9 +74,10 @@ def _checks(c, orig):
     test = copy.deepcopy(orig)
     test["keys"][8] = {"type": "combo", "codes": [224, 225, 16]}
     test["keys"][7] = {"type": "consumer", "code": 233}
+    test["keys"][6] = {"type": "host"}
     test["leds"] = dict(test["leds"], effect="static", brightness=40, press_color=None)
     c.set_config(test, save=False)
-    check("set_config save:false + zurücklesen", c.get_config() == test, c.get_config())
+    check("set_config save:false + zurücklesen (inkl. host)", c.get_config() == test, c.get_config())
 
     extra = copy.deepcopy(test)
     extra["foo"] = 1
@@ -132,9 +136,25 @@ def persist_check(c):
         print("Ursprüngliche Belegung wiederhergestellt.")
 
 
+def watch_events(c, seconds):
+    """Hand-Test: Tasten drücken, Ereignisse werden angezeigt."""
+    print("Drücke Tasten am Board (%d s) …" % seconds)
+    end = time.time() + seconds
+    seen = 0
+    while time.time() < end:
+        ev = c.read_event(timeout=0.5)
+        if ev:
+            seen += 1
+            print("  Taste %s %s" % (ev.get("key", "?") + 1 if isinstance(ev.get("key"), int) else "?",
+                                     "gedrückt" if ev.get("down") else "losgelassen"))
+    check("Ereignisse empfangen", seen > 0, "keine – Taste gedrückt?")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port")
+    ap.add_argument("--events", nargs="?", const=15, type=int, metavar="SEKUNDEN",
+                    help="Hand-Test: Tastenereignisse anzeigen")
     ap.add_argument("--persist", action="store_true", help="Schritt 1 der Persistenzprüfung")
     ap.add_argument("--persist-check", action="store_true", help="Schritt 2, nach Ab-/Anstecken")
     a = ap.parse_args()
@@ -144,7 +164,10 @@ def main():
         print("FEHLER  Port %s: %s" % (a.port, e))
         sys.exit(1)
     try:
-        (persist_check if a.persist_check else persist_prepare if a.persist else run)(c)
+        if a.events:
+            watch_events(c, a.events)
+        else:
+            (persist_check if a.persist_check else persist_prepare if a.persist else run)(c)
     except (BoardError, ConnectionLost) as e:
         check("Ablauf", False, e)
     finally:

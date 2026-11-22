@@ -23,9 +23,6 @@ BUTTON_PINS = (board.GP1, board.GP2, board.GP3, board.GP4, board.GP5,
                board.GP6, board.GP7, board.GP8, board.GP9)
 DEBOUNCE_MS = 10
 LED_FRAME_MS = 20
-# ponytail: Zeitbasis für Effekte läuft alle 192 s im Kreis – passt für alle Tempi 1–10
-# (Regenbogen 12.8/speed s, Atmen 12/speed s) ohne Sprung; vermeidet float-Ungenauigkeit nach Tagen.
-EFFECT_WRAP_MS = 192000
 TICKS_MASK = (1 << 29) - 1  # supervisor.ticks_ms läuft bei 2^29 über
 
 
@@ -132,7 +129,7 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
-        resp, new, save = protocol.handle_line(line, config)
+        resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS)
         if new is not None:
             apply(new)
             if save:
@@ -145,9 +142,9 @@ changed_at = [0] * 9
 inverted = [False] * len(displays)
 last_frame = 0
 last_tick = supervisor.ticks_ms()
-clock_ms = 0  # eigene ms-Uhr ohne Überlauf, für Tasten-Wiederholung
+clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v1).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v2).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms
@@ -164,6 +161,8 @@ def tick():
             continue
         pressed[i] = state
         changed_at[i] = now
+        if data_port is not None and data_port.connected:  # nur wenn die PC-App zuhört (DTR)
+            data_port.write(protocol.key_event(i, state))
         if state:
             codes, cc = engine.down(i, clock_ms)
             if codes:
@@ -186,7 +185,7 @@ def tick():
 
     if ticks_diff(now, last_frame) >= LED_FRAME_MS:
         last_frame = now
-        pixels[:] = frame(config["leds"], (now % EFFECT_WRAP_MS) / 1000, pressed)
+        pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed)
         pixels.show()
 
 

@@ -85,6 +85,13 @@ def test_only_volume_repeats():
     assert e.repeats(600) == [234]          # Stumm, Play/Pause, Kombinationen nicht
 
 
+def test_host_presses_nothing():
+    e = engine({"type": "host"})
+    assert e.down(0, 0) == ([], None)
+    assert e.repeats(5000) == []
+    assert e.up(0) == ([], None)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

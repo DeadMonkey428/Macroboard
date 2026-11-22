@@ -167,7 +167,7 @@ def test_linebuffer_too_long():
 def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
-    assert r == HELLO and new is None
+    assert r == dict(HELLO, time_ms=0) and new is None
 
 
 def test_get_config():
@@ -201,6 +201,25 @@ def test_errors():
 def test_error_response():
     from protocol import error_response
     assert json.loads(error_response("line too long")) == {"ok": False, "error": "line too long"}
+
+
+def test_hello_v2():
+    from protocol import handle_line
+    r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 12345)[0])
+    assert r["proto"] == 2 and r["fw"] == "circuitpython-0.2" and r["time_ms"] == 12345
+    assert json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])["time_ms"] == 0
+
+
+def test_host_type():
+    assert validate_keys(keys_with({"type": "host", "x": 1}))[0] == {"type": "host"}
+
+
+def test_key_event():
+    from protocol import key_event
+    line = key_event(3, True)
+    assert line.endswith(b"\n") and line.count(b"\n") == 1
+    assert json.loads(line) == {"event": "key", "key": 3, "down": True}
+    assert json.loads(key_event(8, False)) == {"event": "key", "key": 8, "down": False}
 
 
 if __name__ == "__main__":
