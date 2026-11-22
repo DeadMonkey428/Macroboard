@@ -4,6 +4,7 @@
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, type App } from "$lib/apps";
+  import ProgramList from "./ProgramList.svelte";
 
   let { index }: { index: number } = $props();
 
@@ -161,7 +162,8 @@
         <button class:active={app === a} onclick={() => pickApp(a)}><span>{a.icon}</span>{a.name}</button>
       {/each}
     </div>
-    <p class="hint">Eigenes Programm, Datei, Ordner oder Webadresse:</p>
+    <ProgramList selected={action?.target} onpick={(p) => { target = p.path; args = ""; label = p.name; saveAction(); }} />
+    <p class="hint">Oder eigenes Programm, Datei, Ordner oder Webadresse (auch per Ziehen aufs Board):</p>
     <div class="row">
       <input type="text" placeholder="Pfad, Ordner oder https://…" bind:value={target} onchange={saveAction} />
       <button onclick={browse}>Durchsuchen…</button>

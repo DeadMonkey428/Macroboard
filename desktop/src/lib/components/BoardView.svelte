@@ -3,10 +3,18 @@
   import { appState, keyLayout, pressedAt, pressedKeys } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace } from "$lib/labels";
+  import { iconFor } from "$lib/icons";
+  import { oledPreview } from "$lib/oledSync";
+  import { H, W } from "$lib/oled";
 
-  let { selected = $bindable(0) }: { selected?: number } = $props();
+  let {
+    selected = $bindable(0),
+    dropKey = null,
+    keyEls = $bindable([]),
+  }: { selected?: number; dropKey?: number | null; keyEls?: HTMLElement[] } = $props();
 
   let colors: RGB[] = $state(Array(9).fill([0, 0, 0]));
+  let icons: Record<number, string | null> = $state({});
 
   // Effekt live nachrechnen – gleiche Formel und gleiche Uhr wie das Board
   onMount(() => {
@@ -25,7 +33,33 @@
     return () => cancelAnimationFrame(raf);
   });
 
+  // Echte Programm-Icons für Applikationen-Tasten
+  const targets = $derived(JSON.stringify(Array.from({ length: 9 }, (_, i) => $appState?.actions.keys[String(i)]?.target ?? "")));
+  $effect(() => {
+    const list: string[] = JSON.parse(targets);
+    list.forEach((t, i) => iconFor(t).then((url) => (icons = { ...icons, [i]: url })));
+  });
+
   const brightness = $derived(($appState?.config?.leds.brightness ?? 77) / 255);
+  const displays = $derived(new Set($appState?.displays ?? []));
+
+  /** OLED-Bild (Seitenformat) in ein Canvas zeichnen – Vorschau, wie es auf der Taste aussieht. */
+  function oled(canvas: HTMLCanvasElement, bytes: Uint8Array | undefined) {
+    const draw = (b: Uint8Array | undefined) => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const img = ctx.createImageData(W, H);
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const on = b ? (b[(y >> 3) * W + x] >> (y & 7)) & 1 : 0;
+          const o = (y * W + x) * 4;
+          img.data.set(on ? [190, 225, 255, 255] : [6, 8, 12, 255], o);
+        }
+      ctx.putImageData(img, 0, 0);
+    };
+    draw(bytes);
+    return { update: draw };
+  }
 </script>
 
 <div class="board">
@@ -34,14 +68,22 @@
     {@const face = keyFace(entry, $appState?.actions.keys[String(i)], $keyLayout)}
     {@const c = colors[i]}
     <button
+      bind:this={keyEls[i]}
       class="key"
       class:sel={selected === i}
       class:down={$pressedKeys[i]}
+      class:drop={dropKey === i}
       style="--glow: rgb({c[0]} {c[1]} {c[2]}); --glow-alpha: {Math.max(brightness, 0.08)}"
       onclick={() => (selected = i)}
     >
       <span class="num">{i + 1}</span>
-      <span class="icon">{face.icon}</span>
+      {#if displays.has(i)}
+        <canvas class="oled" width={W} height={H} use:oled={$oledPreview[i]} title="OLED-Vorschau"></canvas>
+      {:else if entry.type === "host" && icons[i]}
+        <img class="appicon" src={icons[i]} alt="" />
+      {:else}
+        <span class="icon">{face.icon}</span>
+      {/if}
       <span class="text">{face.text}</span>
     </button>
   {/each}
@@ -87,10 +129,20 @@
   }
   .key:hover { border-color: #3a4152; }
   .key.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 6px 0 #0a0b0f; }
+  .key.drop { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-2), 0 0 24px var(--accent-2); }
   .key.down { transform: translateY(4px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 0 #0a0b0f; }
   .key.down::after { opacity: 1; filter: blur(calc(var(--glow-blur) * 1.5)); }
+  .key.down .oled { filter: invert(1); }
   .num { position: absolute; top: 6px; left: 9px; font-size: 11px; color: var(--text-dim); }
   .icon { font-size: 26px; line-height: 1; min-height: 26px; }
+  .appicon { width: 32px; height: 32px; }
+  .oled {
+    width: 90px;
+    height: 50px;
+    image-rendering: pixelated;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1px #000, 0 0 10px rgba(124, 92, 255, 0.25);
+  }
   .text {
     font-size: 12px;
     text-align: center;

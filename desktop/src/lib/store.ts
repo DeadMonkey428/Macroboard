@@ -31,6 +31,9 @@ export interface AppState {
   actions: { keys: Record<string, Action> };
   dirty: boolean;
   last_error: string | null;
+  /** Tasten mit OLED (Protokoll v3) */
+  displays: number[];
+  update_mode: boolean;
 }
 
 export const appState = writable<AppState | null>(null);

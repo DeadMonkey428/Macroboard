@@ -2,15 +2,44 @@
   import "../theme.css";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { appState, init, lastError } from "$lib/store";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { appState, init, keyLayout, lastError, setAction, updateConfig } from "$lib/store";
+  import { keyAt } from "$lib/hit";
+  import { syncOled } from "$lib/oledSync";
   import BoardView from "$lib/components/BoardView.svelte";
   import KeyEditor from "$lib/components/KeyEditor.svelte";
   import LedPanel from "$lib/components/LedPanel.svelte";
   import StatusPill from "$lib/components/StatusPill.svelte";
 
   let selected = $state(0);
+  let dropKey: number | null = $state(null);
+  let keyEls: HTMLElement[] = $state([]);
+
   onMount(() => {
     init();
+    // Ziehen & Ablegen aus dem Explorer: Datei/Programm/Ordner auf eine Taste → Applikation
+    const unlisten = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "leave") return void (dropKey = null);
+      const scale = window.devicePixelRatio || 1;
+      const key = "position" in p ? keyAt(keyEls.map((el) => el.getBoundingClientRect()), p.position.x / scale, p.position.y / scale) : null;
+      if (p.type === "over" || p.type === "enter") dropKey = key;
+      if (p.type === "drop") {
+        dropKey = null;
+        const path = p.paths[0];
+        if (key === null || !path || !$appState?.config) return;
+        const name = path.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.[^.]+$/, "") ?? path;
+        updateConfig((c) => (c.keys[key] = { type: "host" }));
+        setAction(key, { kind: "open", target: path, args: "", label: name });
+        selected = key;
+      }
+    });
+    return () => void unlisten.then((f) => f());
+  });
+
+  // OLED-Bilder neu erzeugen, wenn sich ein Tastengesicht ändert (Rust schickt sie ans Board)
+  $effect(() => {
+    syncOled($appState, $keyLayout);
   });
 </script>
 
@@ -20,9 +49,18 @@
     <StatusPill />
   </header>
 
+  {#if $appState?.update_mode}
+    <div class="banner">
+      🔧 <b>Update-Modus</b> – Taste 1 war beim Einstecken gedrückt. Das Laufwerk CIRCUITPY ist für Windows
+      beschreibbar, OLED-Icons werden nur angezeigt, nicht gespeichert. Für den Normalbetrieb Board ab- und
+      wieder anstecken (ohne Taste 1).
+    </div>
+  {/if}
+
   <div class="content">
     <div class="stage" class:dim={$appState?.connection !== "connected"}>
-      <BoardView bind:selected />
+      <BoardView bind:selected bind:keyEls {dropKey} />
+      <p class="hint droptip">Tipp: Programm, Verknüpfung, Datei oder Ordner aus dem Explorer auf eine Taste ziehen.</p>
     </div>
     <aside>
       {#if $appState?.config}
@@ -54,7 +92,11 @@
     color: transparent; margin-right: 4px;
   }
   .content { flex: 1; display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
-  .stage { display: flex; align-items: center; justify-content: center; padding: 24px; transition: opacity 0.3s; }
+  .stage { display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; padding: 24px; transition: opacity 0.3s; }
+  .banner {
+    margin: 12px 22px 0; padding: 10px 14px; border-radius: var(--radius-sm);
+    background: rgba(245, 194, 17, 0.12); border: 1px solid var(--warn); font-size: 13px;
+  }
   .stage.dim { opacity: 0.45; }
   aside {
     background: var(--panel); border-left: 1px solid var(--border);
