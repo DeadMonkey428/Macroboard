@@ -62,6 +62,30 @@ def test_parse_oled_slots():
     assert parse_oled_slots("0,10,x,3") == [2]                    # Ungültiges wird ignoriert
 
 
+def test_format_oled_slots_roundtrip():
+    from icons_store import format_oled_slots, parse_oled_slots
+    assert format_oled_slots([4, 0, 1]) == "1,2,5"
+    assert format_oled_slots([]) == ""
+    for slots in ([0, 1, 2, 3, 4], [8], [0, 8], []):
+        assert parse_oled_slots(format_oled_slots(slots)) == slots
+
+
+def test_set_setting_replaces_keeps_rest():
+    from icons_store import set_setting
+    text = '# Kommentar\n# MACROBOARD_OLEDS = "9"\nMACROBOARD_OLEDS = "1,2,3"\nMACROBOARD_OLEDS_X = "7"\nOTHER=1\n'
+    assert set_setting(text, "MACROBOARD_OLEDS", "1,5") == (
+        '# Kommentar\n# MACROBOARD_OLEDS = "9"\nMACROBOARD_OLEDS = "1,5"\nMACROBOARD_OLEDS_X = "7"\nOTHER=1\n')
+    assert set_setting('A=1\nMACROBOARD_OLEDS="1"', "MACROBOARD_OLEDS", "2") == 'A=1\nMACROBOARD_OLEDS = "2"'
+    assert set_setting("A=1\r\nB = 2\r\n", "B", "3") == 'A=1\r\nB = "3"\r\n'   # CRLF bleibt
+
+
+def test_set_setting_appends():
+    from icons_store import set_setting
+    assert set_setting("", "B", "1") == 'B = "1"\n'
+    assert set_setting("A=1", "B", "1") == 'A=1\nB = "1"\n'                    # fehlender Zeilenumbruch
+    assert set_setting("# B = 0\n", "B", "") == '# B = 0\nB = ""\n'
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

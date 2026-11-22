@@ -1,4 +1,4 @@
-# MacroBoard Firmware (CircuitPython) – Protokoll v3, siehe docs/protocol.md
+# MacroBoard Firmware (CircuitPython) – Protokoll v4, siehe docs/protocol.md
 import time
 import board
 import busio
@@ -17,6 +17,7 @@ import adafruit_ssd1306
 import os
 import storage
 
+import files
 import icons_store
 import protocol
 from engine import KeyEngine
@@ -90,13 +91,25 @@ def show_icon(oled, data):
 
 
 class Icons:
-    """Brücke zwischen Protokoll (set_icon/clear_icon) und Displays + Icon-Dateien."""
+    """Brücke zwischen Protokoll (set_icon/clear_icon/set_oled_slots) und Displays, Icon-Dateien, settings.toml."""
 
-    def __init__(self, oleds):
+    def __init__(self, oleds, slots):
         self.oleds = oleds  # Taste → SSD1306
         self.displays = sorted(oleds)
+        self.slots = slots  # laut settings.toml konfiguriert (displays = davon gefunden)
         self.update_mode = UPDATE_MODE
+        self.reload_pending = False
         self.store = icons_store.IconStore("/icons", not UPDATE_MODE)
+
+    def set_slots(self, slots):
+        try:
+            with open("/settings.toml") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        text = icons_store.set_setting(text, "MACROBOARD_OLEDS", icons_store.format_oled_slots(slots))
+        with open("/settings.toml", "w") as f:
+            f.write(text)
 
     def show(self, key, data):
         show_icon(self.oleds[key], data)
@@ -119,6 +132,9 @@ def bus_scan(i2c):
 
 
 oleds = {}
+# Nur Plätze mit Display ansprechen (settings.toml: MACROBOARD_OLEDS = "1,2,3,4,5"). Einen leeren
+# Mux-Kanal auszuwählen legt den Multiplexer bis zum nächsten Stromzyklus lahm (am Prototyp gemessen).
+slots = icons_store.parse_oled_slots(os.getenv("MACROBOARD_OLEDS", "1,2,3,4,5"))
 # ponytail: OLEDs optional – Boards ohne Mux/Displays laufen ohne sie weiter.
 # Wichtig: Die Mux-Bibliothek lässt bei einem I²C-Fehler in try_lock die Bus-Sperre stehen → jeder weitere
 # Zugriff würde ewig warten und das Board hinge beim Start. Darum Mux vorher prüfen und nach Fehlern entsperren.
@@ -126,9 +142,6 @@ try:
     i2c = busio.I2C(scl=board.GP13, sda=board.GP12, frequency=400_000)
     found = bus_scan(i2c)
     print("I2C-Geräte:", [hex(a) for a in found])
-    # Nur Plätze mit Display ansprechen (settings.toml: MACROBOARD_OLEDS = "1,2,3,4,5"). Einen leeren
-    # Mux-Kanal auszuwählen legt den Multiplexer bis zum nächsten Stromzyklus lahm (am Prototyp gemessen).
-    slots = icons_store.parse_oled_slots(os.getenv("MACROBOARD_OLEDS", "1,2,3,4,5"))
     buses = []
     if MUX_ADDR in found:
         tca = adafruit_tca9548a.TCA9548A(i2c, MUX_ADDR)
@@ -145,7 +158,8 @@ try:
                 pass
 except (RuntimeError, ValueError, OSError) as e:
     print("OLEDs übersprungen:", e)
-icons = Icons(oleds)
+icons = Icons(oleds, slots)
+file_writer = files.FileWriter("/", not UPDATE_MODE)  # Firmware-Update über den Datenkanal
 for key, oled in oleds.items():
     data = icons.store.load(key)
     if data:
@@ -211,12 +225,27 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
-        resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons)
+        resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons,
+                                               file_writer)
         if new is not None:
             apply(new)
             if save:
                 store(new)
         data_port.write(resp)
+        if icons.reload_pending or file_writer.reload_pending:
+            reload_after_reply()
+
+
+def reload_after_reply():
+    """Nach set_oled_slots/commit_files: Antwort rausschicken, dann neu laden (liest settings.toml und
+    main.py neu; boot.py läuft erst nach Ab-/Anstecken wieder)."""
+    try:
+        data_port.flush()
+    except Exception:
+        pass  # Antwort geht im Zweifel verloren, neu geladen wird trotzdem
+    time.sleep(0.2)
+    release_all()
+    supervisor.reload()  # bricht das Programm ab; das „except Exception“ der Hauptschleife fängt das nicht
 
 
 pressed = [False] * 9
@@ -226,7 +255,7 @@ last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v3).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v4).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms
