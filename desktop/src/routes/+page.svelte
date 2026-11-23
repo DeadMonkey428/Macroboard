@@ -33,9 +33,18 @@
         const path = p.paths[0];
         if (key === null || !path || !$appState?.config) return;
         const name = path.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.[^.]+$/, "") ?? path;
+        selected = key;
+        // Audiodatei → in die Sound-Bibliothek und der Taste zuweisen
+        if (/\.(mp3|wav|ogg|flac)$/i.test(path)) {
+          invoke<string[]>("add_sounds", { paths: [path] }).then(([id]) => {
+            if (!id) return;
+            updateConfig((c) => (c.keys[key] = { type: "host" }));
+            setAction(key, { kind: "sound", target: id, args: "", label: name });
+          }, (e) => lastError.set(String(e)));
+          return;
+        }
         updateConfig((c) => (c.keys[key] = { type: "host" }));
         setAction(key, { kind: "open", target: path, args: "", label: name });
-        selected = key;
       }
     });
     return () => void unlisten.then((f) => f());

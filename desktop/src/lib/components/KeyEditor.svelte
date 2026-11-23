@@ -3,7 +3,8 @@
   import { appState, keyLayout, oledEditor, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
-  import { APPS, activeApp, isAppEntry, type App } from "$lib/apps";
+  import { APPS, activeApp, isAppEntry, isSoundKey, type App } from "$lib/apps";
+  import SoundLibrary from "./SoundLibrary.svelte";
   import ProgramList from "./ProgramList.svelte";
 
   let { index }: { index: number } = $props();
@@ -82,8 +83,18 @@
   });
 
   /** Reiter wechseln: Aufnahme abbrechen, dann Art setzen. */
+  // Reiter „Sounds“ angeklickt, aber noch kein Sound gewählt (Taste bleibt bis zur Wahl unverändert)
+  let soundTab = $state(false);
+  $effect(() => {
+    index;
+    soundTab = false;
+  });
+  const sound = $derived(isSoundKey(entry, action) || soundTab);
   function choose(e: KeyEntry) {
     cancelRecording();
+    soundTab = false;
+    // Wechsel von Sound zu Applikationen: die Sound-Aktion gehört nicht zum Programm-Reiter
+    if (isSoundKey(entry, action)) setAction(index, null);
     setEntry(e);
   }
 
@@ -129,13 +140,14 @@
     {/if}
   </div>
   <div class="seg">
-    <button class:active={recording || entry.type === "combo"} onclick={() => entry.type !== "combo" && !recording && startRecording()}>⌨ Kombination</button>
-    <button class:active={!recording && entry.type === "consumer" && !isAppEntry(entry)} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
-    <button class:active={!recording && isAppEntry(entry)} onclick={() => choose({ type: "host" })}>🚀 Applikationen</button>
-    <button class:active={!recording && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
+    <button class:active={recording || (!sound && entry.type === "combo")} onclick={() => { soundTab = false; if (entry.type !== "combo" && !recording) startRecording(); }}>⌨ Kombination</button>
+    <button class:active={!recording && !sound && entry.type === "consumer" && !isAppEntry(entry)} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
+    <button class:active={!recording && !sound && isAppEntry(entry, action)} onclick={() => choose({ type: "host" })}>🚀 Applikationen</button>
+    <button class:active={!recording && sound} onclick={() => { cancelRecording(); soundTab = true; }}>🎵 Sounds</button>
+    <button class:active={!recording && !sound && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
-  {#if entry.type === "combo" || recording}
+  {#if recording || (!sound && entry.type === "combo")}
     <div class="combo" class:rec={recording}>
       {recording ? (rec.length ? comboLabel(rec, $keyLayout) : "Kombination drücken …") : comboLabel(codes, $keyLayout)}
     </div>
@@ -164,7 +176,10 @@
         {#each KEY_LIST as [c, n]}<option value={c}>{n}</option>{/each}
       </select>
     </div>
-  {:else if isAppEntry(entry)}
+  {:else if sound}
+    <SoundLibrary selected={isSoundKey(entry, action) ? action?.target : undefined}
+      onpick={(s) => { setEntry({ type: "host" }); setAction(index, { kind: "sound", target: s.id, args: "", label: s.name }); soundTab = false; }} />
+  {:else if isAppEntry(entry, action)}
     <div class="apps">
       {#each APPS as a}
         <button class:active={app === a} onclick={() => pickApp(a)}><span>{a.icon}</span>{a.name}</button>
@@ -193,7 +208,7 @@
 
 <style>
   section { display: flex; flex-direction: column; gap: 10px; }
-  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
   .seg button { padding: 8px 4px; font-size: 12px; }
   .combo {
     font-family: var(--font-mono);

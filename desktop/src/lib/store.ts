@@ -16,8 +16,16 @@ export interface Config {
   leds: Leds;
 }
 
+export interface Sound {
+  id: string;
+  name: string;
+  file: string;
+  volume: number;
+}
+
 export interface Action {
-  kind: "open";
+  /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID) */
+  kind: "open" | "sound";
   target: string;
   args: string;
   label: string;
@@ -42,6 +50,8 @@ export interface AppState {
   oled_custom: Record<string, { doc: unknown; data: string }>;
   /** Test-Modus (Protokoll v5): Board tippt nichts, App startet nichts */
   test_mode: boolean;
+  /** Soundboard-Bibliothek */
+  sounds: { sounds: Sound[]; master: number };
 }
 
 export const appState = writable<AppState | null>(null);

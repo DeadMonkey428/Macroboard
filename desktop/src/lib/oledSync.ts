@@ -41,7 +41,7 @@ async function run(s: AppState | null, layout?: Map<string, string>) {
     const fingerprint = JSON.stringify({ entry, action, face });
     if (sent.get(key) === fingerprint) continue;
     sent.set(key, fingerprint);
-    const appIcon = entry.type === "host" ? await iconFor(action?.target) : null;
+    const appIcon = entry.type === "host" && action?.kind === "open" ? await iconFor(action.target) : null;
     const doc = autoDoc(key, entry.type, face.icon, face.text, !!appIcon);
     const base = await renderBase(doc, appIcon);
     const bytes = finish(base, doc).pages;

@@ -17,7 +17,7 @@
   let appIcon: string | null = $state(null);
   // Editor wird je Taste neu geöffnet: Anfangswerte festhalten ist gewollt
   // svelte-ignore state_referenced_locally
-  const appIconLoaded = iconFor(action?.target);
+  const appIconLoaded = iconFor(action?.kind === "open" ? action.target : null);
   // svelte-ignore state_referenced_locally
   const custom = $appState?.oled_custom?.[index];
 
@@ -25,7 +25,7 @@
   function initialDoc(): OledDoc {
     if (custom) return normalizeDoc(custom.doc as Partial<OledDoc>);
     const face = keyFace(entry, action, $keyLayout);
-    return autoDoc(index, entry.type, face.icon, face.text, entry.type === "host" && !!action?.target);
+    return autoDoc(index, entry.type, face.icon, face.text, entry.type === "host" && action?.kind === "open" && !!action.target);
   }
 
   let doc: OledDoc = $state(initialDoc());

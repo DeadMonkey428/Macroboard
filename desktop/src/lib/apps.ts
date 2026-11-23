@@ -28,6 +28,12 @@ export function activeApp(entry: KeyEntry, action?: Action): App | undefined {
 }
 
 /** Gehört die Taste in den Reiter „Applikationen“? */
-export function isAppEntry(entry: KeyEntry): boolean {
+export function isAppEntry(entry: KeyEntry, action?: Action): boolean {
+  if (isSoundKey(entry, action)) return false;
   return entry.type === "host" || (entry.type === "consumer" && entry.code === CALC_CONSUMER);
+}
+
+/** Gehört die Taste in den Reiter „Sounds“? */
+export function isSoundKey(entry: KeyEntry, action?: Action): boolean {
+  return entry.type === "host" && action?.kind === "sound";
 }

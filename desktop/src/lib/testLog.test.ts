@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeAction, pushLog } from "./testLog";
+import { keyFace } from "./labels";
+import { isAppEntry, isSoundKey } from "./apps";
 
 describe("Test-Modus: was wäre passiert?", () => {
   it("beschreibt jede Belegung in Worten", () => {
@@ -9,6 +11,16 @@ describe("Test-Modus: was wäre passiert?", () => {
     expect(describeAction({ type: "host" }, spotify)).toBe("Spotify öffnen");
     expect(describeAction({ type: "host" })).toBe("kein Programm gewählt");
     expect(describeAction({ type: "none" })).toBe("nicht belegt");
+  });
+
+  it("Sound-Tasten: eigenes Gesicht, eigener Reiter, eigener Text", () => {
+    const horn = { kind: "sound" as const, target: "s1", args: "", label: "Airhorn" };
+    expect(keyFace({ type: "host" }, horn)).toEqual({ icon: "🔊", text: "Airhorn" });
+    expect(describeAction({ type: "host" }, horn)).toBe("Sound „Airhorn“ abspielen");
+    expect(isSoundKey({ type: "host" }, horn)).toBe(true);
+    expect(isAppEntry({ type: "host" }, horn)).toBe(false); // gehört nicht zu „Applikationen“
+    const calc = { kind: "open" as const, target: "calc.exe", args: "", label: "" };
+    expect([isSoundKey({ type: "host" }, calc), isAppEntry({ type: "host" }, calc)]).toEqual([false, true]);
   });
 
   it("behält die neuesten 20 Einträge, neueste zuerst", () => {

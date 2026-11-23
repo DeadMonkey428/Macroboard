@@ -17,6 +17,7 @@ export function describeAction(entry: KeyEntry, action?: Action, layout?: Map<st
     case "consumer":
       return text;
     case "host":
+      if (action?.kind === "sound") return `Sound „${text}“ abspielen`;
       return action?.target ? `${text} öffnen` : "kein Programm gewählt";
     default:
       return "nicht belegt";
