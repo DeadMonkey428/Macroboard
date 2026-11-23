@@ -13,11 +13,13 @@
   import BoardPanel from "$lib/components/BoardPanel.svelte";
   import OledEditor from "$lib/components/OledEditor.svelte";
   import TestMode from "$lib/components/TestMode.svelte";
+  import Soundboard from "$lib/components/Soundboard.svelte";
 
   let selected = $state(0);
-  let page: "board" | "settings" = $state("board");
+  let page: "board" | "settings" | "sounds" = $state("board");
   let dropKey: number | null = $state(null);
   let keyEls: HTMLElement[] = $state([]);
+  const AUDIO = /\.(mp3|wav|ogg|flac)$/i;
 
   onMount(() => {
     init();
@@ -25,6 +27,12 @@
     const unlisten = getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
       if (p.type === "leave") return void (dropKey = null);
+      // Soundboard-Seite: alle abgelegten Audiodateien in die Bibliothek
+      if (page === "sounds") {
+        const audio = p.type === "drop" ? p.paths.filter((x) => AUDIO.test(x)) : [];
+        if (audio.length) invoke("add_sounds", { paths: audio }).catch((e) => lastError.set(String(e)));
+        return;
+      }
       const scale = window.devicePixelRatio || 1;
       const key = "position" in p ? keyAt(keyEls.map((el) => el.getBoundingClientRect()), p.position.x / scale, p.position.y / scale) : null;
       if (p.type === "over" || p.type === "enter") dropKey = key;
@@ -35,7 +43,7 @@
         const name = path.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.[^.]+$/, "") ?? path;
         selected = key;
         // Audiodatei → in die Sound-Bibliothek und der Taste zuweisen
-        if (/\.(mp3|wav|ogg|flac)$/i.test(path)) {
+        if (AUDIO.test(path)) {
           invoke<string[]>("add_sounds", { paths: [path] }).then(([id]) => {
             if (!id) return;
             updateConfig((c) => (c.keys[key] = { type: "host" }));
@@ -62,6 +70,10 @@
     <div class="right">
       <StatusPill />
       <TestMode part="toggle" />
+      <button class="gear" class:active={page === "sounds"} title="Soundboard"
+        onclick={() => (page = page === "sounds" ? "board" : "sounds")}>
+        {page === "sounds" ? "✕ Schließen" : "🎵 Soundboard"}
+      </button>
       <button class="gear" class:active={page === "settings"} title="Einstellungen"
         onclick={() => (page = page === "settings" ? "board" : "settings")}>
         {page === "settings" ? "✕ Schließen" : "⚙ Einstellungen"}
@@ -86,6 +98,8 @@
         <BoardPanel />
       </div>
     </div>
+  {:else if page === "sounds"}
+    <div class="sounds"><Soundboard /></div>
   {:else}
   <div class="content">
     <div class="stage" class:dim={$appState?.connection !== "connected"}>
@@ -94,7 +108,7 @@
     </div>
     <aside>
       {#if $appState?.config}
-        <KeyEditor index={selected} />
+        <KeyEditor index={selected} onopensounds={() => (page = "sounds")} />
         <hr />
         <LedPanel />
       {:else}
@@ -120,6 +134,7 @@
   .right { display: flex; align-items: center; gap: 10px; }
   .gear { padding: 5px 12px; border-radius: 999px; font-size: 12px; }
   .settings { flex: 1; overflow-y: auto; display: flex; justify-content: center; padding: 28px; }
+  .sounds { flex: 1; overflow-y: auto; display: flex; padding: 24px 28px; }
   .card {
     width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; align-self: flex-start;
     background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px;

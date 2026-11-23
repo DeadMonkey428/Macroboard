@@ -7,7 +7,7 @@
   import SoundLibrary from "./SoundLibrary.svelte";
   import ProgramList from "./ProgramList.svelte";
 
-  let { index }: { index: number } = $props();
+  let { index, onopensounds }: { index: number; onopensounds?: () => void } = $props();
 
   const MODS: [number, string][] = [
     [224, "Strg L"], [228, "Strg R"], [225, "Shift L"], [229, "Shift R"],
@@ -177,7 +177,7 @@
       </select>
     </div>
   {:else if sound}
-    <SoundLibrary selected={isSoundKey(entry, action) ? action?.target : undefined}
+    <SoundLibrary selected={isSoundKey(entry, action) ? action?.target : undefined} onopen={onopensounds}
       onpick={(s) => { setEntry({ type: "host" }); setAction(index, { kind: "sound", target: s.id, args: "", label: s.name }); soundTab = false; }} />
   {:else if isAppEntry(entry, action)}
     <div class="apps">
