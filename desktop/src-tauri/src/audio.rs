@@ -20,15 +20,16 @@ impl AudioMonitor {
         std::thread::spawn(move || {
             imp::init();
             loop {
-                match rx.recv_timeout(POLL) {
-                    // „Mikro umschalten“: danach sofort neu lesen, damit das Licht nicht hinterherhinkt
-                    Ok(reply) => {
-                        let _ = reply.send(imp::toggle(true));
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
+                let reply = match rx.recv_timeout(POLL) {
+                    Ok(reply) => Some((reply, imp::toggle(true))),
+                    Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
-                }
+                };
                 *st.lock().unwrap() = Audio { mic: imp::muted(true), speaker: imp::muted(false) };
+                // erst nach dem Neulesen antworten – der Aufrufer zeigt das Licht dann sofort richtig
+                if let Some((reply, r)) = reply {
+                    let _ = reply.send(r);
+                }
             }
         });
         AudioMonitor { tx, state }

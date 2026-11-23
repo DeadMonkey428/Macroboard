@@ -94,7 +94,8 @@
     cancelRecording();
     soundTab = false;
     // Wechsel von Sound zu Applikationen: die Sound-Aktion gehört nicht zum Programm-Reiter
-    if (isSoundKey(entry, action) || isMicKey(entry, action)) setAction(index, null);
+    // auch eine liegengebliebene (z. B. nach dem Aufnehmen einer Kombination), sonst käme sie mit „host“ zurück
+    if (action?.kind === "sound" || action?.kind === "mic") setAction(index, null);
     setEntry(e);
   }
 
