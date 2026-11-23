@@ -21,9 +21,31 @@
 
   async function update() {
     message = "";
+    let drive: string | null = null;
+    try {
+      const t = await invoke<{ kind: string; drive?: string; macroboard?: boolean }>("update_target");
+      if (t.kind === "none") {
+        lastError.set("Kein Board gefunden. Abstecken, Taste 1 halten und wieder einstecken (LEDs pulsieren gelb), dann erneut versuchen.");
+        return;
+      }
+      if (t.kind === "drive") {
+        const ok = await ask(
+          (t.macroboard
+            ? `Firmware auf das Laufwerk ${t.drive} kopieren?`
+            : `Auf ${t.drive} liegt KEINE MacroBoard-Firmware – vielleicht ein anderes CircuitPython-Gerät.\n\nTrotzdem überschreiben?`) +
+            `\n\nsettings.toml und gespeicherte Icons bleiben erhalten.`,
+          { title: "Firmware aufs Laufwerk", kind: t.macroboard ? "info" : "warning", okLabel: "Kopieren", cancelLabel: "Abbrechen" },
+        );
+        if (!ok) return;
+        drive = t.drive ?? null;
+      }
+    } catch (e) {
+      lastError.set(String(e));
+      return;
+    }
     progress = { done: 0, total: 1 };
     try {
-      message = await invoke<string>("update_firmware");
+      message = await invoke<string>("update_firmware", { drive });
     } catch (e) {
       lastError.set(String(e));
     } finally {

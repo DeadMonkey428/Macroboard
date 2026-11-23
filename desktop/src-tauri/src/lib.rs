@@ -53,9 +53,14 @@ fn bundled_firmware(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command(async)]
-fn update_firmware(app: AppHandle, shared: S) -> Result<String, String> {
+fn update_target(shared: S) -> Value {
+    shared.update_target()
+}
+
+#[tauri::command(async)]
+fn update_firmware(app: AppHandle, shared: S, drive: Option<String>) -> Result<String, String> {
     let dir = firmware_dir(&app)?;
-    shared.inner().clone().update_firmware(&app, &dir)
+    shared.inner().clone().update_firmware(&app, &dir, drive)
 }
 
 #[tauri::command]
@@ -129,7 +134,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, bundled_firmware, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

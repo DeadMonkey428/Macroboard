@@ -30,6 +30,15 @@ pub fn bundled_version(protocol_py: &str) -> Option<String> {
     Some(rest[start..end].to_string())
 }
 
+/// Alle FILES lesen – fehlt eine, wird gar nichts übertragen (nie eine halbe Firmware).
+pub fn read_files(dir: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    FILES
+        .iter()
+        .map(|f| std::fs::read(dir.join(f)).map(|d| (f.to_string(), d)).map_err(|e| format!("{f}: {e}")))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("Mitgelieferte Firmware unvollständig – nichts übertragen ({e})."))
+}
+
 /// Alle Nachrichten für einen Upload: write_file-Stücke je Datei, zum Schluss commit_files.
 pub fn plan_upload(files: &[(String, Vec<u8>)]) -> Vec<Value> {
     use base64::Engine;
@@ -68,6 +77,11 @@ pub fn find_circuitpy_drive() -> Option<String> {
     if found.len() == 1 { found.into_iter().next() } else { None }
 }
 
+/// Liegt auf dem Laufwerk eine MacroBoard-Firmware (protocol.py)? Sonst ist es vermutlich ein fremdes Board.
+pub fn is_macroboard_drive(drive: &std::path::Path) -> bool {
+    std::fs::read_to_string(drive.join("protocol.py")).is_ok_and(|s| s.contains("\"macroboard\""))
+}
+
 /// Firmware-Dateien (FILES) und `lib/` aufs Laufwerk kopieren. Nie settings.toml oder Icons.
 pub fn copy_to_drive(src: &std::path::Path, drive: &str, progress: &dyn Fn(usize, usize)) -> Result<usize, String> {
     let dst = std::path::Path::new(drive);
@@ -101,6 +115,33 @@ fn collect_files(root: &std::path::Path, rel: &std::path::Path, out: &mut Vec<st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_macroboard_drive_only_by_its_protocol_file() {
+        let dir = std::env::temp_dir().join(format!("mb_drive_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!is_macroboard_drive(&dir)); // leeres/fremdes CircuitPython-Laufwerk
+        std::fs::write(dir.join("protocol.py"), "HELLO = {\"device\": \"toaster\"}").unwrap();
+        assert!(!is_macroboard_drive(&dir));
+        std::fs::write(dir.join("protocol.py"), "HELLO = {\"ok\": True, \"device\": \"macroboard\"}").unwrap();
+        let ok = is_macroboard_drive(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok);
+    }
+
+    #[test]
+    fn read_files_refuses_incomplete_firmware() {
+        let dir = std::env::temp_dir().join(format!("mb_fw_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in FILES {
+            std::fs::write(dir.join(f), f.as_bytes()).unwrap();
+        }
+        assert_eq!(read_files(&dir).unwrap().len(), FILES.len());
+        std::fs::remove_file(dir.join("leds.py")).unwrap();
+        let err = read_files(&dir).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.contains("leds.py"), "{err}");
+    }
 
     #[test]
     fn copy_to_drive_copies_firmware_and_lib_but_never_settings() {

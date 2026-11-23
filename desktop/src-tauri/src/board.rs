@@ -44,11 +44,13 @@ pub enum Event {
 
 pub struct Request {
     pub msg: Value,
+    /// Wie lange auf die Antwort gewartet wird (commit_files braucht deutlich länger als 1 s)
+    pub timeout: Duration,
     pub reply: Sender<Result<Value, BoardError>>,
 }
 
 const HELLO_TIMEOUT: Duration = Duration::from_millis(500); // docs/protocol.md: ~500 ms pro Port
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_LINE: usize = 4096; // Protokoll: höchstens 2048 Bytes pro Zeile
 const CIRCUITPYTHON_VID: u16 = 0x239A;
@@ -97,7 +99,7 @@ pub fn serve(
 ) -> BoardError {
     let why = loop {
         if let Ok(req) = requests.try_recv() {
-            let r = exchange(link, &req.msg, REQUEST_TIMEOUT, on_event);
+            let r = exchange(link, &req.msg, req.timeout, on_event);
             let lost = match &r {
                 Err(BoardError::Lost(e)) => Some(e.clone()),
                 _ => None,
@@ -289,6 +291,8 @@ mod tests {
         batches: VecDeque<Vec<String>>,
         written: Vec<String>,
         fail_write: bool,
+        /// Antworten erst ab diesem Zeitpunkt liefern (langsames Board)
+        ready_at: Option<std::time::Instant>,
     }
 
     fn fake(initial: &[&str], batches: &[&[&str]]) -> FakeLink {
@@ -298,6 +302,7 @@ mod tests {
             batches: batches.iter().map(|b| own(b)).collect(),
             written: vec![],
             fail_write: false,
+            ready_at: None,
         }
     }
 
@@ -313,6 +318,10 @@ mod tests {
             Ok(())
         }
         fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+            if self.ready_at.is_some_and(|t| std::time::Instant::now() < t) {
+                std::thread::sleep(Duration::from_millis(5));
+                return Ok(None);
+            }
             if let Some(l) = self.pending.pop_front() {
                 return Ok(Some(l.into_bytes()));
             }
@@ -361,6 +370,7 @@ mod tests {
             let (rtx, rrx) = channel();
             tx.send(Request {
                 msg: m.clone(),
+                timeout: Duration::from_secs(1),
                 reply: rtx,
             })
             .unwrap();
@@ -481,6 +491,18 @@ mod tests {
             replies,
             vec![Err(BoardError::Timeout), Ok(json!({"ok":true}))]
         );
+    }
+
+    #[test]
+    fn request_uses_its_own_timeout() {
+        // commit_files braucht auf dem Board länger als 1 s – die Antwort darf nicht verloren gehen
+        let mut link = fake(&[], &[&[r#"{"ok":true}"#]]);
+        link.ready_at = Some(std::time::Instant::now() + Duration::from_millis(1200));
+        let (tx, rx) = channel();
+        let (rtx, rrx) = channel();
+        tx.send(Request { msg: json!({"cmd":"commit_files"}), timeout: Duration::from_secs(3), reply: rtx }).unwrap();
+        serve(&mut link, &rx, &mut |_| {});
+        assert_eq!(rrx.try_recv().unwrap(), Ok(json!({"ok":true})));
     }
 
     #[test]

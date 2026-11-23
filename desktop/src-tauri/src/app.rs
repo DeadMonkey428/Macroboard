@@ -86,9 +86,13 @@ impl Shared {
 
     /// Anfrage ans Board schicken; Antwort kommt auf dem zurückgegebenen Kanal (oder nie, wenn getrennt).
     fn send(&self, msg: Value) -> Option<Receiver<Result<Value, BoardError>>> {
+        self.send_with(msg, board::REQUEST_TIMEOUT)
+    }
+
+    fn send_with(&self, msg: Value, timeout: Duration) -> Option<Receiver<Result<Value, BoardError>>> {
         let (tx, rx) = mpsc::channel();
         let guard = self.requests.lock().unwrap();
-        guard.as_ref()?.send(Request { msg, reply: tx }).ok()?;
+        guard.as_ref()?.send(Request { msg, timeout, reply: tx }).ok()?;
         Some(rx)
     }
 
@@ -181,8 +185,9 @@ impl Shared {
 
     /// Anfrage schicken und auf die Antwort warten.
     fn request(&self, msg: Value, timeout: Duration) -> Result<Value, BoardError> {
-        let rx = self.send(msg).ok_or_else(|| BoardError::Lost("nicht verbunden".into()))?;
-        rx.recv_timeout(timeout).unwrap_or(Err(BoardError::Timeout))
+        let rx = self.send_with(msg, timeout).ok_or_else(|| BoardError::Lost("nicht verbunden".into()))?;
+        // etwas Luft: eine vorherige Anfrage in der Warteschlange kann noch laufen
+        rx.recv_timeout(timeout + Duration::from_secs(2)).unwrap_or(Err(BoardError::Timeout))
     }
 
     /// Nach einem Neustart der Firmware (OLED-Plätze, Update): Zustand per hello auffrischen und Icons abgleichen.
@@ -216,32 +221,62 @@ impl Shared {
         }
     }
 
+    /// Geht ein Update über den Datenkanal (v4, Normalbetrieb)?
+    fn serial_update_possible(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.connection == "connected" && s.proto.unwrap_or(0) >= 4 && !s.update_mode
+    }
+
+    /// Wohin ein Update ginge – die Oberfläche fragt beim Laufwerks-Weg mit Laufwerksbuchstaben nach.
+    pub fn update_target(&self) -> Value {
+        if self.serial_update_possible() {
+            return json!({"kind": "serial"});
+        }
+        match fwupdate::find_circuitpy_drive() {
+            Some(d) => json!({"kind": "drive", "drive": d, "macroboard": fwupdate::is_macroboard_drive(std::path::Path::new(&d))}),
+            None => json!({"kind": "none"}),
+        }
+    }
+
     /// Firmware aktualisieren: über den Datenkanal (v4, Normalbetrieb) oder aufs Laufwerk (Update-Modus/alt).
-    pub fn update_firmware(self: &Arc<Self>, app: &AppHandle, dir: &std::path::Path) -> Result<String, String> {
-        let (connected, proto, update_mode) = {
-            let s = self.state.lock().unwrap();
-            (s.connection == "connected", s.proto.unwrap_or(0), s.update_mode)
-        };
+    /// `drive` = das in der Oberfläche bestätigte Laufwerk; ohne Bestätigung wird nichts kopiert.
+    pub fn update_firmware(self: &Arc<Self>, app: &AppHandle, dir: &std::path::Path, drive: Option<String>) -> Result<String, String> {
         let progress = |done: usize, total: usize| {
             let _ = app.emit("fw_progress", json!({"done": done, "total": total}));
         };
-        if connected && proto >= 4 && !update_mode {
-            let files: Vec<(String, Vec<u8>)> = fwupdate::FILES
-                .iter()
-                .filter_map(|f| std::fs::read(dir.join(f)).ok().map(|d| (f.to_string(), d)))
-                .collect();
+        if self.serial_update_possible() {
+            // fehlt eine Datei, lieber gar nicht anfangen als eine halbe Firmware aufspielen
+            let files = fwupdate::read_files(dir)?;
             let msgs = fwupdate::plan_upload(&files);
-            for (i, msg) in msgs.iter().enumerate() {
+            let (commit, chunks) = msgs.split_last().expect("plan_upload endet immer mit commit_files");
+            for (i, msg) in chunks.iter().enumerate() {
                 progress(i, msgs.len());
                 self.request(msg.clone(), Duration::from_secs(5))
                     .map_err(|e| format!("Update abgebrochen (nichts ersetzt): {e:?}"))?;
             }
+            progress(chunks.len(), msgs.len());
+            // Prüfen + Tauschen dauert auf dem Board einige Sekunden
+            let done = self.request(commit.clone(), Duration::from_secs(15));
             progress(msgs.len(), msgs.len());
-            self.refresh_after_reload(app);
-            return Ok(format!("{} Dateien übertragen – Board startet neu.", files.len()));
+            return match done {
+                Ok(_) => {
+                    self.refresh_after_reload(app);
+                    Ok(format!("{} Dateien übertragen – Board startet neu.", files.len()))
+                }
+                Err(BoardError::Board(e)) => Err(format!("Board hat das Update abgelehnt (alte Firmware bleibt): {e}")),
+                Err(e) => {
+                    // Antwort verpasst – der Tausch kann trotzdem geklappt haben; die LEDs sagen es
+                    self.refresh_after_reload(app);
+                    Ok(format!("Keine Bestätigung vom Board ({e:?}). Grüne LEDs nach dem Neustart = Update ok, rote = Fehler."))
+                }
+            };
         }
-        let drive = fwupdate::find_circuitpy_drive()
+        let found = fwupdate::find_circuitpy_drive()
             .ok_or("Kein beschreibbares CIRCUITPY-Laufwerk. Board abstecken, Taste 1 halten und wieder einstecken.")?;
+        if drive.as_deref() != Some(found.as_str()) {
+            return Err(format!("Laufwerk {found} nicht bestätigt – nichts kopiert. Bitte erneut auf Aktualisieren klicken."));
+        }
+        let drive = found;
         let n = fwupdate::copy_to_drive(dir, &drive, &progress)?;
         Ok(format!("{n} Dateien nach {drive} kopiert. Jetzt Board ab- und wieder anstecken (ohne Taste 1), damit die neue Firmware im Normalbetrieb startet."))
     }
