@@ -4,7 +4,7 @@ use crate::actions::{self, Action, Actions};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
 use crate::fwupdate;
-use crate::oled::{face_of, OledCache};
+use crate::oled::{face_of, OledCache, SyncGate};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -49,6 +49,7 @@ pub struct Shared {
     actions_path: PathBuf,
     oled: Mutex<OledCache>,
     oled_path: PathBuf,
+    oled_sync: SyncGate,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -70,6 +71,7 @@ impl Shared {
             actions_path,
             oled: Mutex::new(oled),
             oled_path,
+            oled_sync: SyncGate::default(),
             rescan: AtomicBool::new(true),
             started: Instant::now(),
         })
@@ -136,8 +138,7 @@ impl Shared {
                 eprintln!("oled_icons.json nicht gespeichert: {e}");
             }
         }
-        let (me, app) = (self.clone(), app.clone());
-        thread::spawn(move || me.sync_oled(&app));
+        self.sync_oled_bg(app);
     }
 
     /// Eigenes Design aus dem OLED-Editor speichern (`None` = zurück auf automatisch) und ans Board schicken.
@@ -152,8 +153,21 @@ impl Shared {
         };
         self.state.lock().unwrap().oled_custom = docs;
         self.emit_state(app);
+        self.sync_oled_bg(app);
+    }
+
+    /// OLED-Abgleich im Hintergrund anstoßen – nie mehrere gleichzeitig (siehe SyncGate).
+    fn sync_oled_bg(self: &Arc<Self>, app: &AppHandle) {
+        if !self.oled_sync.request() {
+            return;
+        }
         let (me, app) = (self.clone(), app.clone());
-        thread::spawn(move || me.sync_oled(&app));
+        thread::spawn(move || loop {
+            me.sync_oled(&app);
+            if !me.oled_sync.next() {
+                break;
+            }
+        });
     }
 
     /// Schickt jedem Display das passende Icon (set_icon) oder löscht es (clear_icon), wenn das gespeicherte
@@ -201,7 +215,7 @@ impl Shared {
                     && let Ok(h) = board::parse_hello(&v, &port)
                 {
                     me.set_connection(&app, "connected", Some(&h));
-                    me.sync_oled(&app);
+                    me.sync_oled_bg(&app);
                     return;
                 }
             }
@@ -387,6 +401,7 @@ impl Shared {
         let dirty = self.state.lock().unwrap().dirty;
         if dirty {
             self.autosave.lock().unwrap().changed(self.now());
+            self.sync_oled_bg(app); // Icons zur lokalen Belegung aufs (evtl. andere) Board bringen
         } else {
             let (me, app2) = (self.clone(), app.clone());
             // ponytail: Antwort kommt erst, wenn serve() läuft – kurzer Warte-Thread statt eigener Logik in serve().
@@ -399,7 +414,7 @@ impl Shared {
                     {
                         me.state.lock().unwrap().config = Some(config);
                         me.emit_state(&app2);
-                        me.sync_oled(&app2); // gespeicherte Icons aufs (evtl. andere) Board bringen
+                        me.sync_oled_bg(&app2); // gespeicherte Icons aufs (evtl. andere) Board bringen
                         return;
                     }
                 }

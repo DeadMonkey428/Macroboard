@@ -102,10 +102,52 @@ impl OledCache {
     }
 }
 
+/// Höchstens ein OLED-Abgleich gleichzeitig; Anstöße während er läuft ergeben genau eine weitere Runde.
+/// (Mehrere parallele Abgleiche könnten ein älteres Bild nach einem neueren schicken.)
+#[derive(Default)]
+pub struct SyncGate(std::sync::Mutex<(bool, bool)>); // (läuft, nochmal)
+
+impl SyncGate {
+    /// true = der Aufrufer startet den Worker; false = der laufende Worker macht noch eine Runde.
+    pub fn request(&self) -> bool {
+        let mut g = self.0.lock().unwrap();
+        if g.0 {
+            g.1 = true;
+            false
+        } else {
+            g.0 = true;
+            true
+        }
+    }
+
+    /// Nach einer Runde des Workers: true = noch eine Runde, false = fertig (Gate wieder frei).
+    pub fn next(&self) -> bool {
+        let mut g = self.0.lock().unwrap();
+        if g.1 {
+            g.1 = false;
+            true
+        } else {
+            g.0 = false;
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sync_gate_runs_one_worker_and_one_extra_round() {
+        let g = SyncGate::default();
+        assert!(g.request()); // erster Aufruf startet den Worker
+        assert!(!g.request()); // während er läuft: nur vormerken
+        assert!(!g.request()); // mehrfach vormerken = eine Runde
+        assert!(g.next()); // Worker macht genau eine weitere Runde
+        assert!(!g.next()); // dann ist er fertig
+        assert!(g.request()); // danach startet wieder ein neuer
+    }
 
     fn act(target: &str) -> Action {
         Action { kind: "open".into(), target: target.into(), args: String::new(), label: String::new() }

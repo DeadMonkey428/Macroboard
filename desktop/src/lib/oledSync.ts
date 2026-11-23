@@ -14,7 +14,15 @@ export const oledPreview = writable<Record<number, Uint8Array>>({});
 
 const sent = new Map<number, string>(); // Taste → Gesicht, für das zuletzt ein Bild geschickt wurde
 
-export async function syncOled(s: AppState | null, layout?: Map<string, string>) {
+// ponytail: Aufrufe nacheinander abarbeiten – sonst könnte ein langsamer älterer Durchlauf
+// ein veraltetes Bild nach dem neuen schicken
+let chain: Promise<void> = Promise.resolve();
+export function syncOled(s: AppState | null, layout?: Map<string, string>): Promise<void> {
+  chain = chain.then(() => run(s, layout)).catch((e) => console.error("OLED-Abgleich:", e));
+  return chain;
+}
+
+async function run(s: AppState | null, layout?: Map<string, string>) {
   if (!s?.config || !s.displays?.length) return;
   for (const key of s.displays) {
     const entry = s.config.keys[key];
