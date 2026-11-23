@@ -39,8 +39,12 @@
   .lib { display: flex; flex-direction: column; gap: 8px; }
   .bar { display: flex; gap: 8px; }
   .bar input { flex: 1; min-width: 0; }
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 320px; overflow-y: auto; }
-  li { display: flex; align-items: center; gap: 4px; }
+  ul {
+    list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 3px;
+    max-height: 260px; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: var(--accent) transparent;
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+  }
+  li { display: flex; align-items: center; gap: 4px; flex: none; }
   .pick {
     flex: 1; min-width: 0; display: flex; gap: 8px; padding: 4px 8px; text-align: left; font-size: 13px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
