@@ -28,10 +28,10 @@ describe("migrateLeds (Config von Firmware ≤ 0.8)", () => {
   it("liest alte Druckfarbe und reaktive Effekte wie die Firmware", () => {
     expect(pick(migrateLeds(old("rainbow", [1, 2, 3])))).toEqual(["rainbow", "glow", [1, 2, 3], 4]);
     expect(pick(migrateLeds(old("rainbow", null)))).toEqual(["rainbow", "off", [255, 255, 255], 4]);
-    expect(pick(migrateLeds(old("reactive", null)))).toEqual(["off", "fade", [255, 255, 255], 4]);
-    expect(pick(migrateLeds(old("ripple", null)))).toEqual(["off", "ring", null, 4]);
+    expect(pick(migrateLeds(old("reactive", null)))).toEqual(["dim", "fade", [255, 255, 255], 4]);
+    expect(pick(migrateLeds(old("ripple", null)))).toEqual(["dim", "ring", null, 4]);
     const echoed = { ...old("reactive", [1, 2, 3]), press_effect: "glow" as const, press_dur: 7 };
-    expect(pick(migrateLeds(echoed))).toEqual(["off", "fade", [1, 2, 3], 7]);
+    expect(pick(migrateLeds(echoed))).toEqual(["dim", "fade", [1, 2, 3], 7]);
   });
   it("lässt neue Configs unverändert", () => {
     const l = { ...old("static", null), press_effect: "ring" as const, press_dur: 7 };

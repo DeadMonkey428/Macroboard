@@ -12,6 +12,7 @@
     ["twinkle", "✨ Funkeln", true, true],
     ["breathe", "💨 Atmen", true, true],
     ["static", "▣ Statisch", false, true],
+    ["dim", "🌙 Gedimmt", false, true],
     ["off", "○ Aus", false, false],
   ] as const;
   const current = $derived(EFFECTS.find((e) => e[0] === $appState?.config?.leds.effect));
@@ -36,7 +37,7 @@
     <h3>Beleuchtung</h3>
     <div class="seg">
       {#each EFFECTS as [k, name]}
-        <button class:active={leds.effect === k} onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
+        <button class:active={leds.effect === k} disabled={tooOld && k === "dim"} onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
       {/each}
     </div>
     <label>Helligkeit

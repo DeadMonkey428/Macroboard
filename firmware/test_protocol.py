@@ -105,7 +105,7 @@ def test_leds_rules():
     del l["speed"]
     raises(validate_leds, l)
     assert validate_leds(leds_with(press_color=None))["press_color"] is None
-    for eff in ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle"):
+    for eff in ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle", "dim"):
         assert validate_leds(leds_with(effect=eff))["effect"] == eff
     for pe in ("glow", "fade", "ring", "cross", "flash", "off"):
         assert validate_leds(leds_with(press_effect=pe))["press_effect"] == pe
@@ -123,13 +123,13 @@ def test_old_leds_are_migrated():
     pick = lambda l: (l["effect"], l["press_effect"], l["press_color"], l["press_dur"])
     assert pick(validate_leds(old_leds("rainbow", [1, 2, 3]))) == ("rainbow", "glow", [1, 2, 3], 4)
     assert pick(validate_leds(old_leds("rainbow", None))) == ("rainbow", "off", [255, 255, 255], 4)
-    assert pick(validate_leds(old_leds("reactive", [1, 2, 3]))) == ("off", "fade", [1, 2, 3], 4)
-    assert pick(validate_leds(old_leds("reactive", None))) == ("off", "fade", [255, 255, 255], 4)
-    assert pick(validate_leds(old_leds("ripple", None))) == ("off", "ring", None, 4)
-    assert pick(validate_leds(old_leds("ripple", [0, 0, 9]))) == ("off", "ring", [0, 0, 9], 4)
+    assert pick(validate_leds(old_leds("reactive", [1, 2, 3]))) == ("dim", "fade", [1, 2, 3], 4)
+    assert pick(validate_leds(old_leds("reactive", None))) == ("dim", "fade", [255, 255, 255], 4)
+    assert pick(validate_leds(old_leds("ripple", None))) == ("dim", "ring", None, 4)
+    assert pick(validate_leds(old_leds("ripple", [0, 0, 9]))) == ("dim", "ring", [0, 0, 9], 4)
     # alte App schickt die press_effect-Felder aus get_config einfach mit zurück
     echoed = dict(old_leds("reactive", [1, 2, 3]), press_effect="glow", press_dur=7)
-    assert pick(validate_leds(echoed)) == ("off", "fade", [1, 2, 3], 7)
+    assert pick(validate_leds(echoed)) == ("dim", "fade", [1, 2, 3], 7)
 
 
 def test_merge_partial():

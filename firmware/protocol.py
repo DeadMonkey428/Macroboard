@@ -15,7 +15,7 @@ class Mode:
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
-EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle")
+EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle", "dim")
 PRESS_EFFECTS = ("glow", "fade", "ring", "cross", "flash", "off")
 WHITE = [255, 255, 255]
 _MAGIC = b"MB\x01"
@@ -80,9 +80,9 @@ def _migrate(obj):
     pc = obj.get("press_color")
     effect = obj.get("effect")
     if effect == "reactive":
-        obj.update(effect="off", press_effect="fade", press_color=pc or WHITE)
+        obj.update(effect="dim", press_effect="fade", press_color=pc or WHITE)
     elif effect == "ripple":
-        obj.update(effect="off", press_effect="ring")  # null bleibt Bunt (früher: Regenbogen-Ring)
+        obj.update(effect="dim", press_effect="ring")  # null bleibt Bunt (früher: Regenbogen-Ring)
     else:
         obj.update(press_effect="off" if pc is None else "glow", press_color=pc or WHITE)
     obj.setdefault("press_dur", 4)

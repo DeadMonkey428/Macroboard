@@ -19,8 +19,8 @@ const WHITE: RGB = [255, 255, 255];
 export function migrateLeds(l: Leds): Leds {
   if (l.press_effect && l.effect !== "reactive" && l.effect !== "ripple") return l;
   const pc = l.press_color;
-  if (l.effect === "reactive") return { ...l, effect: "off", press_effect: "fade", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
-  if (l.effect === "ripple") return { ...l, effect: "off", press_effect: "ring", press_dur: l.press_dur ?? 4 };
+  if (l.effect === "reactive") return { ...l, effect: "dim", press_effect: "fade", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
+  if (l.effect === "ripple") return { ...l, effect: "dim", press_effect: "ring", press_dur: l.press_dur ?? 4 };
   return { ...l, press_effect: pc === null ? "off" : "glow", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
 }
 
@@ -65,6 +65,8 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
   } else if (effect === "breathe") {
     const f = (1 - Math.cos((2 * Math.PI * t * speed) / 12)) / 2;
     px = colors.map((c) => scale(c, f));
+  } else if (effect === "dim") {
+    px = colors.map((c) => scale(c, 0.08));
   } else if (effect === "spectrum") {
     const c = wheel(Math.trunc(t * speed * 20) & 255);
     px = idx.map(() => c);

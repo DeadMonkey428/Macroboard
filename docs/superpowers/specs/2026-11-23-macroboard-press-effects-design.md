@@ -18,8 +18,9 @@ Grundeffekte und ersetzen den Idle-Effekt. Tom will einen eigenen Druck-Effekt �
   dem Loslassen (Firmware und App merken sich die Loslass-Zeit statt der Druck-Zeit).
 - Grundeffekte `reactive` und `ripple` entfallen. Migration in `validate_leds` (gespeicherte Config, alte App):
   - `press_effect` fehlt → `off`, wenn `press_color` null war, sonst `glow`; `press_color` null → weiß.
-  - `reactive` → Grundeffekt `off` + `fade` (Farbe = alte Druckfarbe, sonst weiß).
-  - `ripple` → Grundeffekt `off` + `ring` (alte Druckfarbe, null bleibt null = Bunt, wie bisher der Regenbogen-Ring).
+  - Neuer Grundeffekt `dim` (Tastenfarben bei 8 %, wie der Grund der alten Effekte – Tom: „ja“).
+  - `reactive` → Grundeffekt `dim` + `fade` (Farbe = alte Druckfarbe, sonst weiß).
+  - `ripple` → Grundeffekt `dim` + `ring` (alte Druckfarbe, null bleibt null = Bunt, wie bisher der Regenbogen-Ring).
 - Firmware `circuitpython-0.9`, Protokoll v6. `leds.ts` spiegelt die Formel, Testvektoren neu erzeugen.
 - App: LedPanel bekommt „Beim Drücken“: Effekt-Auswahl, Farbe oder „Bunt“, Dauer. Bei Firmware < 0.9 ein Hinweis
   „Firmware aktualisieren“. Die Vorschau rechnet mit, alte Configs ohne `press_effect` liest sie wie die Migration.

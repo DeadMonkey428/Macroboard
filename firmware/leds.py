@@ -49,6 +49,8 @@ def frame(leds, t, pressed, since=None):
     elif effect == "breathe":
         f = (1 - math.cos(2 * math.pi * t * speed / 12)) / 2
         px = [_scale(c, f) for c in colors]
+    elif effect == "dim":  # Tastenfarben schwach – Grund für die Druck-Effekte (früher Reaktiv/Ripple)
+        px = [_scale(c, 0.08) for c in colors]
     elif effect == "spectrum":
         px = [wheel(int(t * speed * 20) & 255)] * 9
     elif effect == "wave":

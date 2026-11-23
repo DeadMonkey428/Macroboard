@@ -21,6 +21,10 @@ def valid(px):
         assert len(p) == 3 and all(type(v) is int and 0 <= v <= 255 for v in p), p
 
 
+def test_dim_is_key_colors_at_8_percent():
+    assert frame(cfg("dim"), 1.0, UP) == [(int(c[0] * 0.08), int(c[1] * 0.08), int(c[2] * 0.08)) for c in COLORS]
+
+
 def test_off_and_static():
     assert frame(cfg("off"), 1.0, UP) == [(0, 0, 0)] * 9
     assert frame(cfg("static"), 1.0, UP) == [tuple(c) for c in COLORS]
