@@ -1,4 +1,4 @@
-# MacroBoard Firmware (CircuitPython) – Protokoll v7, siehe docs/protocol.md
+# MacroBoard Firmware (CircuitPython) – Protokoll v8, siehe docs/protocol.md
 import time
 import board
 import busio
@@ -224,16 +224,23 @@ print("OLEDs an Taste:", [k + 1 for k in icons.displays], "Update-Modus" if UPDA
 # Config aus dem Dauerspeicher
 # ---------------------------------------------
 nvm = microcontroller.nvm
-config = protocol.unpack(bytes(nvm[0:protocol.MAX_LINE + 8]))
+config = protocol.unpack(bytes(nvm[0:min(len(nvm), protocol.NVM_BYTES)]))
 
 engine = KeyEngine()
 pixels = neopixel.NeoPixel(board.GP16, 9, auto_write=False)
+mode = protocol.Mode()  # Test-Modus, Status-Licht, Programm-Profil: nur im RAM, nach Neustart aus
+
+
+def use_keys():
+    """Programm-Profil vom PC gewinnt über die gespeicherten Tasten."""
+    k = mode.profile or config
+    engine.set_keys(k["keys"], k["layer"])
 
 
 def apply(new):
     global config
     config = new
-    engine.set_keys(new["keys"])
+    use_keys()
     pixels.brightness = new["leds"]["brightness"] / 255
 
 
@@ -267,7 +274,32 @@ if data_port is not None:
     data_port.timeout = 0
     data_port.write_timeout = 0.1  # nie lange blockieren, wenn am PC niemand liest
 lines = protocol.LineBuffer()
-mode = protocol.Mode()  # Test-Modus: nichts an den PC tippen (nur im RAM, nach Neustart aus)
+
+
+def connected():
+    return data_port is not None and data_port.connected  # nur wenn die PC-App zuhört (DTR)
+
+
+def run(ops):
+    """Schritte der Engine ausführen: Ereignis an die App, HID an den PC (nicht im Test-Modus)."""
+    for op in ops:
+        if op[0] == "fire":
+            if connected():
+                data_port.write(protocol.fire_event(op[1], op[2]))
+            continue
+        if mode.test:
+            continue
+        codes, cc = op[1], op[2]
+        if op[0] == "press":
+            if codes:
+                keyboard.press(*codes)
+            if cc is not None:
+                consumer.press(cc)
+        else:
+            if codes:
+                keyboard.release(*codes)
+            if cc is not None:
+                consumer.release()
 
 
 def poll_serial():
@@ -279,7 +311,7 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
-        was_test = mode.test
+        was_test, was_profile = mode.test, mode.profile
         resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons,
                                                file_writer, mode)
         if mode.test and not was_test:
@@ -288,7 +320,13 @@ def poll_serial():
             apply(new)
             if save:
                 store(new)
+        elif mode.profile is not was_profile:
+            use_keys()
         data_port.write(resp)
+        for codes, cc in mode.taps:  # Kurzdrücke aus Makros
+            if not mode.test:
+                run([("press", codes, cc), ("release", codes, cc)])
+        mode.taps = []
         if file_writer.failed:  # Update-Übertragung/-Prüfung fehlgeschlagen → rot blinken
             file_writer.failed = False
             signal = (RED, clock_ms + SIGNAL_MS)
@@ -317,7 +355,7 @@ last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v7).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v8).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms, signal
@@ -327,10 +365,12 @@ def tick():
 
     if data_port is not None:
         poll_serial()
-        if not data_port.connected and (mode.test or any(mode.status)):
+        if not data_port.connected and (mode.test or any(mode.status) or mode.profile):
             mode.test = False  # App weg → nie ein unbemerkt „stummes“ Board
-            mode.status = [None] * 9  # … und kein veraltetes Status-Licht
-            print("Test-Modus und Status aus (Datenkanal geschlossen)")
+            mode.status = [None] * 9  # … kein veraltetes Status-Licht
+            mode.profile = None  # … und wieder die gespeicherte Belegung
+            use_keys()
+            print("Test-Modus, Status und Profil aus (Datenkanal geschlossen)")
 
     for i, btn in enumerate(buttons):
         state = not btn.value
@@ -340,26 +380,16 @@ def tick():
         changed_at[i] = now
         if not state:
             released_at[i] = clock_ms
-        if data_port is not None and data_port.connected:  # nur wenn die PC-App zuhört (DTR)
+        if connected():
             data_port.write(protocol.key_event(i, state))
         # Engine läuft auch im Test-Modus (Zustand bleibt stimmig), nur der PC bekommt nichts
-        if state:
-            codes, cc = engine.down(i, clock_ms)
-            if codes and not mode.test:
-                keyboard.press(*codes)
-            if cc is not None and not mode.test:
-                consumer.press(cc)
-        else:
-            codes, cc = engine.up(i)
-            if codes and not mode.test:
-                keyboard.release(*codes)
-            if cc is not None and not mode.test:
-                consumer.release()
+        run(engine.down(i, clock_ms) if state else engine.up(i, clock_ms))
         if i in oleds:
             # Hardware-Invertierung: ein I²C-Befehl (0 ms) statt Neuzeichnen (575 ms gemessen) –
             # sonst gingen schnelle Tastendrücke auf Tasten mit OLED verloren
             oled_call(i, lambda o, on: o.invert(on), state)
 
+    run(engine.tick(clock_ms))  # Halten/Doppelt: abgelaufene Wartezeit auflösen
     for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
         if mode.test:
             continue
@@ -390,6 +420,7 @@ def tick():
 
 
 def release_all():
+    engine.reset()  # gehaltene Tasten/Gesten/Ebene vergessen – sonst hinge z. B. Ebene 2
     try:
         keyboard.release_all()
         consumer.release()

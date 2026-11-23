@@ -193,7 +193,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (7, "circuitpython-0.10")
+    assert (HELLO["proto"], HELLO["fw"]) == (8, "circuitpython-0.11")
 
 
 def test_test_mode_switches_and_is_reported_in_hello():
@@ -325,7 +325,7 @@ def icon_cmd(icons, msg):
 def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
-    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (7, [0, 8], [0, 1, 8], True)
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (8, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
     assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 
@@ -442,6 +442,129 @@ def test_key_event():
     assert line.endswith(b"\n") and line.count(b"\n") == 1
     assert json.loads(line) == {"event": "key", "key": 3, "down": True}
     assert json.loads(key_event(8, False)) == {"event": "key", "key": 8, "down": False}
+
+
+# --- v8: Gesten, Ebene 2, Profil, Kurzdruck ---
+
+NONE = {"type": "none"}
+C8 = {"type": "combo", "codes": [224, 225, 226, 227, 228, 229, 230, 231]}
+
+
+def test_gestures_and_layer_entries_validate():
+    keys = validate_keys(keys_with({"type": "combo", "codes": [4], "hold": {"type": "host"},
+                                    "double": {"type": "consumer", "code": 233}, "x": 1}))
+    assert keys[0] == {"type": "combo", "codes": [4], "hold": {"type": "host"}, "double": {"type": "consumer", "code": 233}}
+    assert validate_keys(keys_with({"type": "layer"}))[0] == {"type": "layer"}
+    assert validate_keys(keys_with({"type": "host", "hold": {"type": "layer"}}))[0]["hold"] == {"type": "layer"}
+    # leere Gesten fallen weg – sonst wartete die Taste grundlos
+    assert validate_keys(keys_with({"type": "host", "hold": NONE, "double": NONE}))[0] == {"type": "host"}
+
+
+def test_plain_entry_unchanged_byte_for_byte():
+    assert validate_keys(keys_with({"type": "consumer", "code": 233}))[0] == {"type": "consumer", "code": 233}
+
+
+def test_gesture_rules():
+    # Gesten in Gesten gibt es nicht – fällt wie jedes unbekannte Feld weg
+    assert validate_keys(keys_with({"type": "host", "hold": {"type": "host", "hold": {"type": "host"}}}))[0]["hold"] == {"type": "host"}
+    raises(validate_keys, keys_with({"type": "host", "hold": "x"}))
+    raises(validate_keys, keys_with({"type": "host", "double": {"type": "combo", "codes": []}}))
+
+
+def test_layer_array():
+    from protocol import validate_layer
+    layer = [NONE] * 9
+    layer[2] = {"type": "combo", "codes": [5], "hold": {"type": "host"}}
+    assert validate_layer(layer)[2] == layer[2]
+    raises(validate_layer, [NONE] * 8)
+    raises(validate_layer, [{"type": "layer"}] + [NONE] * 8)  # Ebenen-Taste nur auf Ebene 1
+    raises(validate_layer, [{"type": "host", "hold": {"type": "layer"}}] + [NONE] * 8)
+
+
+def test_config_always_has_layer():
+    assert default_config()["layer"] == [NONE] * 9
+    cur = default_config()
+    layer = [NONE] * 9
+    layer[1] = {"type": "host"}
+    m = merge_config(cur, {"layer": layer})
+    assert m["layer"][1] == {"type": "host"} and m["keys"] == cur["keys"]
+    assert merge_config(m, {"keys": cur["keys"]})["layer"] == m["layer"]  # alte App ohne layer: bleibt
+    old = {"keys": cur["keys"], "leds": cur["leds"]}  # gespeichert von Firmware ≤ 0.10
+    assert unpack(pack(old))["layer"] == [NONE] * 9
+
+
+def test_worst_case_config_fits_storage():
+    from protocol import NVM_BYTES
+    full = dict(C8, hold=dict(C8), double=dict(C8))
+    cfg = default_config()
+    cfg["keys"] = [full] * 9
+    cfg["layer"] = [full] * 9
+    m = merge_config(default_config(), cfg)
+    assert len(pack(m)) <= NVM_BYTES
+    assert unpack(pack(m)) == m
+
+
+def test_set_config_rejects_config_too_big_for_storage():
+    from protocol import handle_line
+    import protocol
+    old = protocol.NVM_BYTES
+    protocol.NVM_BYTES = 600
+    try:
+        cfg = default_config()
+        cfg["layer"] = [dict(C8)] * 9
+        r = json.loads(handle_line(json.dumps({"cmd": "set_config", "config": cfg}).encode(), default_config())[0])
+        assert r["ok"] is False
+    finally:
+        protocol.NVM_BYTES = old
+
+
+def test_long_lines_up_to_4096():
+    from protocol import LineBuffer, MAX_LINE
+    assert MAX_LINE == 4096
+    assert LineBuffer().feed(b"x" * 4000 + b"\n") == [b"x" * 4000]
+
+
+def test_set_profile_ram_only_and_clear():
+    from protocol import Mode, handle_line
+    mode = Mode()
+    assert mode.profile is None
+    keys = [NONE] * 9
+    keys[0] = {"type": "combo", "codes": [4], "hold": {"type": "host"}}
+    layer = [NONE] * 9
+    cfg = default_config()
+    resp, new, save = handle_line(json.dumps({"cmd": "set_profile", "keys": keys, "layer": layer}).encode(), cfg, 0, mode=mode)
+    assert (json.loads(resp), new, save) == ({"ok": True}, None, False)
+    assert mode.profile == {"keys": keys, "layer": layer}
+    assert json.loads(handle_line(b'{"cmd":"get_config"}', cfg, 0, mode=mode)[0])["config"] == cfg  # nie das Profil
+    handle_line(b'{"cmd":"set_profile","keys":null}', cfg, 0, mode=mode)
+    assert mode.profile is None
+
+
+def test_set_profile_rejects_bad_input():
+    from protocol import Mode, handle_line
+    mode = Mode()
+    for msg in ({"keys": [NONE] * 8, "layer": [NONE] * 9}, {"keys": [NONE] * 9}, {"keys": [NONE] * 9, "layer": [{"type": "layer"}] + [NONE] * 8}):
+        msg["cmd"] = "set_profile"
+        assert json.loads(handle_line(json.dumps(msg).encode(), default_config(), 0, mode=mode)[0])["ok"] is False
+        assert mode.profile is None
+    assert json.loads(handle_line(b'{"cmd":"set_profile","keys":null}', default_config())[0])["ok"] is False
+
+
+def test_tap_queues_keys_for_main():
+    from protocol import Mode, handle_line
+    mode = Mode()
+    r, _, _ = handle_line(b'{"cmd":"tap","codes":[224,4]}', default_config(), 0, mode=mode)
+    assert json.loads(r) == {"ok": True}
+    handle_line(b'{"cmd":"tap","cc":233}', default_config(), 0, mode=mode)
+    assert mode.taps == [([224, 4], None), ([], 233)]
+    for line in (b'{"cmd":"tap","codes":[3]}', b'{"cmd":"tap"}', b'{"cmd":"tap","cc":0}', b'{"cmd":"tap","codes":[]}'):
+        assert json.loads(handle_line(line, default_config(), 0, mode=mode)[0])["ok"] is False
+    assert len(mode.taps) == 2
+
+
+def test_fire_event():
+    from protocol import fire_event
+    assert json.loads(fire_event("L3.hold", "host")) == {"event": "fire", "id": "L3.hold", "type": "host"}
 
 
 if __name__ == "__main__":

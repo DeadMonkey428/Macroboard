@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v7
+# MacroBoard Protokoll v8
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":7,"fw":"circuitpython-0.10","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":8,"fw":"circuitpython-0.11","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -103,3 +103,23 @@ Regeln:
 ## Status-Licht (v7)
 
 `{"cmd":"set_status","colors":[null, [255,0,0], …genau 9]}` → `{"ok":true}`. Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über Grund- und Druck-Effekt; `null` = kein Status. Nur im RAM: Neustart oder Trennen der App (DTR weg) löscht sie, die App schickt sie nach jedem Verbinden neu.
+
+## Halten, Doppelt, Ebene 2, Profil, Kurzdruck (v8, Firmware 0.11)
+
+- **Gesten:** Ein Eintrag in `keys`/`layer` darf `hold` und `double` haben. Beides sind schlichte Einträge ohne eigene Gesten; ein `none` darin fällt weg.
+  - Ohne Gesten drückt die Taste sofort, wie bisher.
+  - Mit `hold`: 400 ms halten → `hold`, solange gehalten. Kürzer → Tippen.
+  - Mit `double`: zweiter Druck innerhalb 250 ms nach dem Loslassen → `double`. Sonst nach 250 ms Tippen.
+  - Verzögert erkanntes Tippen ist ein kurzer Druck (drücken und gleich loslassen).
+- **Ebene 2:** `{"type":"layer"}` (nur in `keys`, als Tippen oder Halten) aktiviert Ebene 2, solange die Taste gehalten wird.
+  - `config.layer` hat genau 9 Einträge und ist immer vorhanden (Standard: 9× `none`).
+  - Ein `none` auf Ebene 2 fällt auf Ebene 1 durch.
+  - Fehlt `layer` in `set_config`, bleibt Ebene 2 unverändert.
+- **Speicher:** Zeilen bis 4096 Bytes. Eine Config, die gepackt nicht in 4096 Bytes passt, lehnt `set_config` mit Fehler ab.
+- **Ereignis** `{"event":"fire","id":"L3.hold","type":"host"}` bei jeder aufgelösten Geste (auch im Test-Modus).
+  - Slot-IDs: `3`, `3.hold`, `3.double`, `L3`, `L3.hold`, `L3.double`.
+  - Die App startet bei `type` `host` die Aktion zu dieser ID. Ab v8 löst das `key`-Ereignis keine Aktion mehr aus.
+- **Profil:** `{"cmd":"set_profile","keys":[…9],"layer":[…9]}` → `{"ok":true}`. Diese Tasten gelten statt der Config-Tasten.
+  - Nur im RAM. `get_config` liefert nie das Profil.
+  - `{"cmd":"set_profile","keys":null}` löscht es, ebenso Neustart oder Trennen der App (DTR weg).
+- **Kurzdruck** (Makros): `{"cmd":"tap","codes":[224,4]}` oder `{"cmd":"tap","cc":233}` → `{"ok":true}`, das Board drückt und lässt los. Im Test-Modus passiert nichts.

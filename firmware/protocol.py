@@ -1,19 +1,24 @@
-# MacroBoard Protokoll v7 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v8 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
 
 KEY_COUNT = 9
-MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 7, "fw": "circuitpython-0.10", "keys": 9}
+MAX_LINE = 4096
+NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
+HELLO = {"ok": True, "device": "macroboard", "proto": 8, "fw": "circuitpython-0.11", "keys": 9}
 
 
 class Mode:
     """Betriebsart nur im RAM (nie gespeichert): test = Tastendrücke nicht an den PC senden,
-    status = Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über allen Effekten."""
+    status = Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über allen Effekten,
+    profile = Tasten des Programm-Profils ({"keys", "layer"}) statt der Config-Tasten,
+    taps = Kurzdrücke vom PC (Makros), main.py führt sie aus und leert die Liste."""
 
     def __init__(self):
         self.test = False
         self.status = [None] * KEY_COUNT
+        self.profile = None
+        self.taps = []
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -29,7 +34,7 @@ def default_config():
     leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
             "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
             "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4}
-    return {"keys": keys, "leds": leds}
+    return {"keys": keys, "layer": [{"type": "none"} for _ in range(KEY_COUNT)], "leds": leds}
 
 
 def _int(x, lo, hi, what):
@@ -44,10 +49,23 @@ def _list(x, what):
     return x
 
 
-def _entry(e, i):
+def _entry(e, i, layer_ok=True):
+    """Eintrag mit optionalen Gesten hold/double (schlichte Einträge; none fällt weg)."""
+    out = _plain(e, i, layer_ok)
+    for g in ("hold", "double"):
+        if g in e:
+            sub = _plain(e[g], i, layer_ok)
+            if sub["type"] != "none":
+                out[g] = sub
+    return out
+
+
+def _plain(e, i, layer_ok):
     if not isinstance(e, dict):
         raise ValueError("keys[%d] muss ein Objekt sein" % i)
     t = e.get("type")
+    if t == "layer" and layer_ok:
+        return {"type": "layer"}
     if t in ("none", "host"):  # host: Board drückt nichts, nur Ereignis an die PC-App
         return {"type": t}
     if t == "consumer":
@@ -68,6 +86,13 @@ def validate_keys(obj):
     if len(_list(obj, "keys")) != KEY_COUNT:
         raise ValueError("keys muss genau %d Einträge haben" % KEY_COUNT)
     return [_entry(e, i) for i, e in enumerate(obj)]
+
+
+def validate_layer(obj):
+    """Ebene 2: wie keys, aber ohne Ebenen-Taste."""
+    if len(_list(obj, "layer")) != KEY_COUNT:
+        raise ValueError("layer muss genau %d Einträge haben" % KEY_COUNT)
+    return [_entry(e, i, False) for i, e in enumerate(obj)]
 
 
 def _color(c, what):
@@ -125,12 +150,23 @@ def merge_config(current, incoming):
         raise ValueError("config muss ein Objekt sein")
     keys = validate_keys(incoming["keys"]) if "keys" in incoming else current["keys"]
     leds = validate_leds(incoming["leds"]) if "leds" in incoming else current["leds"]
+    if "layer" in incoming:
+        layer = validate_layer(incoming["layer"])
+    else:  # Config von Firmware ≤ 0.10 bzw. alte App: Ebene 2 bleibt bzw. ist leer
+        layer = current.get("layer") or [{"type": "none"} for _ in range(KEY_COUNT)]
     # Kopie über JSON, damit die neue Config nichts mit `current` teilt.
-    return json.loads(json.dumps({"keys": keys, "leds": leds}))
+    return json.loads(json.dumps({"keys": keys, "layer": layer, "leds": leds}))
+
+
+def _dumps(obj):
+    try:  # kompakt: passt mehr Belegung in die 4 KB
+        return json.dumps(obj, separators=(",", ":"))
+    except TypeError:  # ponytail: json ohne separators (ältere CircuitPython) – dann eben mit Leerzeichen
+        return json.dumps(obj)
 
 
 def pack(config):
-    body = json.dumps(config).encode("utf-8")
+    body = _dumps(config).encode("utf-8")
     return _MAGIC + len(body).to_bytes(2, "big") + body
 
 
@@ -187,6 +223,29 @@ def error_response(text):
 
 def key_event(i, down):
     return _resp({"event": "key", "key": i, "down": down})
+
+
+def fire_event(slot, kind):
+    return _resp({"event": "fire", "id": slot, "type": kind})
+
+
+def _set_profile(msg, mode):
+    if mode is None:
+        raise ValueError("kein Profil möglich")
+    if msg.get("keys") is None:
+        mode.profile = None
+        return
+    mode.profile = {"keys": validate_keys(msg.get("keys")), "layer": validate_layer(msg.get("layer"))}
+
+
+def _tap(msg, mode):
+    if mode is None:
+        raise ValueError("kein Kurzdruck möglich")
+    if "cc" in msg:
+        mode.taps.append(([], _int(msg["cc"], 1, 1023, "cc")))
+        return
+    e = _plain({"type": "combo", "codes": msg.get("codes")}, 0, False)
+    mode.taps.append((e["codes"], None))
 
 
 def _icon_key(msg, icons):
@@ -276,6 +335,12 @@ def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
         except ValueError as e:
             return error_response(str(e)), None, False
         return _resp({"ok": True}), None, False
+    if cmd in ("set_profile", "tap"):
+        try:
+            (_set_profile if cmd == "set_profile" else _tap)(msg, mode)
+        except Exception as e:  # Vertrauensgrenze
+            return error_response(str(e) or "ungültig"), None, False
+        return _resp({"ok": True}), None, False
     if cmd in ("set_icon", "clear_icon"):
         try:
             if cmd == "set_icon":
@@ -301,6 +366,8 @@ def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
             return error_response("config fehlt"), None, False
         try:
             new = merge_config(config, msg["config"])
+            if len(pack(new)) > NVM_BYTES:
+                raise ValueError("Belegung zu groß für den Speicher des Boards")
         except Exception as e:  # Vertrauensgrenze: nichts darf das Board abstürzen lassen
             return error_response(str(e) or "ungültige config"), None, False
         return _resp({"ok": True}), new, save
