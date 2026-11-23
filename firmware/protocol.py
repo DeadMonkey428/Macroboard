@@ -52,6 +52,8 @@ def _list(x, what):
 def _entry(e, i, layer_ok=True):
     """Eintrag mit optionalen Gesten hold/double (schlichte Einträge; none fällt weg)."""
     out = _plain(e, i, layer_ok)
+    if out["type"] == "layer":
+        return out  # Ebenen-Taste ohne Gesten: verzögertes Tippen hielte Ebene 2 nur 0 ms
     for g in ("hold", "double"):
         if g in e:
             sub = _plain(e[g], i, layer_ok)

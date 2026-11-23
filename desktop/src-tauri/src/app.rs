@@ -713,6 +713,9 @@ impl Shared {
     }
 
     fn run_macro(&self, steps: &[macros::Step]) -> Result<(), String> {
+        if self.state.lock().unwrap().proto.unwrap_or(0) < 8 {
+            return Err("Makros brauchen Firmware 0.11 – unter ⚙ Einstellungen aktualisieren".into());
+        }
         if self.macro_busy.swap(true, Ordering::SeqCst) {
             return Ok(()); // läuft schon
         }

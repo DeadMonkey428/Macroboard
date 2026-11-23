@@ -177,7 +177,9 @@
     <button class:active={other && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
-  {#if macro}
+  {#if $current.gesture !== "tap" && $current.entry(index).type === "none" && ($current.layer ? $current.map.layer : $current.map.keys)?.[index]?.type === "layer"}
+    <p class="hint">Eine „⇧ Ebene 2“-Taste hat kein Halten/Doppelt – sie wirkt sofort beim Drücken.</p>
+  {:else if macro}
     <MacroEditor steps={action?.kind === "macro" ? (action.steps ?? []) : []} label={action?.kind === "macro" ? action.label : ""} onchange={setMacro} />
   {:else if recording || (!sound && entry.type === "combo")}
     <div class="combo" class:rec={recording}>

@@ -567,6 +567,11 @@ def test_fire_event():
     assert json.loads(fire_event("L3.hold", "host")) == {"event": "fire", "id": "L3.hold", "type": "host"}
 
 
+def test_layer_key_tap_has_no_gestures():
+    # sonst wäre Ebene 2 nur 0 ms aktiv (verzögertes Tippen) – Gesten fallen weg
+    assert validate_keys(keys_with({"type": "layer", "hold": {"type": "host"}, "double": {"type": "host"}}))[0] == {"type": "layer"}
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
