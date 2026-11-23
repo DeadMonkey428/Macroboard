@@ -68,6 +68,11 @@ fn stop_sounds(shared: S) {
 }
 
 #[tauri::command(async)]
+fn playing_sounds(shared: S) -> Vec<String> {
+    shared.playing_sounds()
+}
+
+#[tauri::command(async)]
 fn set_test_mode(app: AppHandle, shared: S, on: bool) -> Result<(), String> {
     shared.set_test_mode(&app, on)
 }
@@ -170,7 +175,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, play_sound, stop_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

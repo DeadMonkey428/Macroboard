@@ -217,6 +217,10 @@ impl Shared {
         self.player.stop_all();
     }
 
+    pub fn playing_sounds(&self) -> Vec<String> {
+        self.player.playing()
+    }
+
     pub fn set_action(&self, app: &AppHandle, key: u8, action: Option<Action>) -> Result<(), String> {
         let actions = {
             let mut s = self.state.lock().unwrap();

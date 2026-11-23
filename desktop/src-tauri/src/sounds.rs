@@ -101,6 +101,7 @@ pub fn keys_with_sound(actions: &Actions, id: &str) -> Vec<String> {
 enum Cmd {
     Toggle { id: String, path: PathBuf, volume: f32, reply: Sender<Result<bool, String>> },
     StopAll,
+    Playing { reply: Sender<Vec<String>> },
 }
 
 /// Wiedergabe in einem eigenen Thread (das Ausgabegerät von rodio darf den Thread nicht wechseln).
@@ -135,6 +136,9 @@ impl SoundPlayer {
                         let _ = reply.send(r);
                     }
                     Cmd::StopAll => playing.clear(),
+                    Cmd::Playing { reply } => {
+                        let _ = reply.send(playing.keys().cloned().collect());
+                    }
                 }
             }
         });
@@ -152,6 +156,15 @@ impl SoundPlayer {
 
     pub fn stop_all(&self) {
         let _ = self.tx.send(Cmd::StopAll);
+    }
+
+    /// Ids der Sounds, die gerade laufen.
+    pub fn playing(&self) -> Vec<String> {
+        let (reply, rx) = channel();
+        if self.tx.send(Cmd::Playing { reply }).is_err() {
+            return Vec::new();
+        }
+        rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
     }
 }
 
@@ -231,10 +244,17 @@ mod tests {
         std::fs::write(&p, wav).unwrap();
         let player = SoundPlayer::start();
         assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(true));
+        assert_eq!(player.playing(), vec!["a".to_string()]);
         assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(false)); // nochmal = stoppen
+        assert!(player.playing().is_empty());
         std::fs::write(d.join("kaputt.mp3"), b"kein mp3").unwrap();
         assert!(player.toggle("b", d.join("kaputt.mp3"), 1.0).unwrap_err().contains("nicht lesbar"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn playing_is_empty_without_sounds() {
+        assert!(SoundPlayer::start().playing().is_empty());
     }
 
     #[test]
