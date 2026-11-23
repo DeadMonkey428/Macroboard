@@ -255,11 +255,16 @@ impl Shared {
 
     /// Alles in eine Datei schreiben (Belegung, Aktionen, Profile, OLED, Sounds samt Audio).
     pub fn export_backup(&self, path: &std::path::Path) -> Result<String, String> {
-        let b = {
+        // erst kopieren, dann ohne Sperre die Audiodateien lesen – sonst stünde die App so lange still
+        let (config, actions, profiles, sounds) = {
             let s = self.state.lock().unwrap();
-            let oled = self.oled.lock().unwrap().clone();
-            backup::collect(s.config.clone(), s.actions.clone(), s.profiles.clone(), oled, s.sounds.clone(), &self.sounds_dir)
+            (s.config.clone(), s.actions.clone(), s.profiles.clone(), s.sounds.clone())
         };
+        if config.is_none() {
+            return Err("Board erst verbinden – die Belegung liegt im Board und gehört in die Sicherung.".into());
+        }
+        let oled = self.oled.lock().unwrap().clone();
+        let b = backup::collect(config, actions, profiles, oled, sounds, &self.sounds_dir);
         let bytes = serde_json::to_vec(&b).map_err(|e| e.to_string())?;
         actions::write_atomic(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(format!("Gesichert: {} Sounds, {} Profile ({} KB).", b.sounds.sounds.len(), b.profiles.len(), bytes.len() / 1024))
@@ -290,7 +295,7 @@ impl Shared {
         .flatten()
         .collect();
         *self.profile_sent.lock().unwrap() = None;
-        self.live_sent.lock().unwrap().clear();
+        self.clear_live(app);
         match b.config {
             Some(c) => self.set_config(app, c), // emittiert den Zustand und speichert aufs Board
             None => self.emit_state(app),
@@ -465,6 +470,19 @@ impl Shared {
         self.state.lock().unwrap().oled_live = live;
         self.emit_state(app);
         self.sync_live(app);
+    }
+
+    /// Live-Bilder vergessen (Board zeigt nach Trennen/Neustart wieder seine Icons) – auch in der Vorschau.
+    fn clear_live(&self, app: &AppHandle) {
+        for k in std::mem::take(&mut *self.live_sent.lock().unwrap()).into_keys() {
+            let _ = app.emit("oled_live", json!({"key": k, "data": null}));
+        }
+    }
+
+    /// Was die Displays gerade live zeigen (für die Vorschau nach dem Öffnen des Fensters).
+    pub fn live_images(&self) -> std::collections::BTreeMap<u8, String> {
+        let b64 = base64::engine::general_purpose::STANDARD;
+        self.live_sent.lock().unwrap().iter().map(|(k, v)| (*k, b64.encode(v))).collect()
     }
 
     /// Live-Bilder (v8, show_icon – nur RAM, schnell): Widgets je Taste und „STUMM“ auf Mikro-Tasten.
@@ -721,7 +739,7 @@ impl Shared {
         }
         *self.status_sent.lock().unwrap() = None; // Board hat nach Neustart/Trennen keinen Status mehr
         *self.profile_sent.lock().unwrap() = None; // … und kein Profil
-        self.live_sent.lock().unwrap().clear(); // … und keine Live-Bilder
+        self.clear_live(app); // … und keine Live-Bilder
         self.emit_state(app);
     }
 

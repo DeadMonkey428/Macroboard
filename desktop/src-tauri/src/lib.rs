@@ -50,6 +50,11 @@ fn import_backup(app: AppHandle, shared: S, path: String) -> Result<String, Stri
 }
 
 #[tauri::command]
+fn live_images(shared: S) -> std::collections::BTreeMap<u8, String> {
+    shared.live_images()
+}
+
+#[tauri::command]
 fn set_oled_live(app: AppHandle, shared: S, key: u8, widget: Option<oled_live::Widget>) {
     shared.set_oled_live(&app, key, widget);
 }
@@ -217,7 +222,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, save_profile, delete_profile, set_oled_live, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, save_profile, delete_profile, set_oled_live, live_images, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

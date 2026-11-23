@@ -109,14 +109,19 @@ fn cp437(c: char) -> u8 {
 
 /// Text auf höchstens `n` Zeilen zu je 12 Zeichen umbrechen (an Leerzeichen, sonst hart); Rest mit „…“-Ersatz „.“.
 fn wrap(t: &str, n: usize) -> Vec<String> {
-    const COLS: usize = 12;
+    wrap_first(t, n, 12)
+}
+
+/// Wie `wrap`, die erste Zeile hat aber nur `first` Zeichen Platz (z. B. neben dem ♪).
+fn wrap_first(t: &str, n: usize, first: usize) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     let mut cur = String::new();
     for word in t.split_whitespace() {
         let mut word: Vec<char> = word.chars().collect();
         loop {
+            let cols = if lines.is_empty() { first } else { 12 };
             let used = cur.chars().count();
-            let room = if used == 0 { COLS } else { COLS.saturating_sub(used + 1) };
+            let room = if used == 0 { cols } else { cols.saturating_sub(used + 1) };
             if word.len() <= room {
                 if used > 0 {
                     cur.push(' ');
@@ -128,7 +133,7 @@ fn wrap(t: &str, n: usize) -> Vec<String> {
                 lines.push(std::mem::take(&mut cur));
                 continue;
             }
-            lines.push(word.drain(..COLS).collect());
+            lines.push(word.drain(..cols).collect());
         }
     }
     if !cur.is_empty() {
@@ -136,8 +141,9 @@ fn wrap(t: &str, n: usize) -> Vec<String> {
     }
     if lines.len() > n {
         lines.truncate(n);
+        let cols = if n == 1 { first } else { 12 };
         let last = &mut lines[n - 1];
-        let mut c: Vec<char> = last.chars().take(COLS - 1).collect();
+        let mut c: Vec<char> = last.chars().take(cols - 1).collect();
         c.push('.');
         *last = c.into_iter().collect();
     }
@@ -160,7 +166,7 @@ pub fn render(w: Widget, i: &Info) -> Vec<u8> {
         Widget::Song => match &i.song {
             Some((title, artist)) => {
                 c.text("♪", 0, 0, 1);
-                let lines = wrap(title, 3);
+                let lines = wrap_first(title, 3, 10); // erste Zeile neben dem ♪: 10 Zeichen
                 for (n, l) in lines.iter().enumerate() {
                     c.text(l, if n == 0 { 8 } else { 0 }, n as i32 * 9, 1);
                 }
@@ -245,6 +251,14 @@ mod tests {
         }
         assert_ne!(render(Widget::Volume, &info), render(Widget::Volume, &Info { speaker_muted: true, ..info.clone() }));
         assert_eq!(render(Widget::Cpu, &info), render(Widget::Cpu, &Info { cpu: Some(0.4201), ..info }));
+    }
+
+    #[test]
+    fn song_first_line_fits_next_to_the_note() {
+        let lines = wrap_first("Supercalifragilistic", 3, 10);
+        assert_eq!(lines[0], "Supercalif");
+        assert_eq!(lines[1], "ragilistic");
+        assert!(text_width(&lines[0], 1) + 8 <= W as i32);
     }
 
     #[test]

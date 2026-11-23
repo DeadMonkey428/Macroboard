@@ -195,6 +195,8 @@ export async function init() {
     }),
   );
   appState.set(await invoke<AppState>("get_state"));
+  const live = await invoke<Record<string, string>>("live_images");
+  oledLive.set(Object.fromEntries(Object.entries(live).map(([k, d]) => [Number(k), Uint8Array.from(atob(d), (c) => c.charCodeAt(0))])));
   try {
     const kb = (navigator as unknown as { keyboard?: { getLayoutMap(): Promise<Map<string, string>> } }).keyboard;
     keyLayout.set(kb ? new Map(await kb.getLayoutMap()) : undefined);

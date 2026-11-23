@@ -43,7 +43,12 @@ pub fn collect(config: Option<Value>, actions: Actions, profiles: Vec<Profile>, 
 
 /// Nur ein schlichter Dateiname – nie ein Pfad aus der (fremden) Sicherungsdatei.
 fn plain_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':']) && Path::new(name).file_name().is_some_and(|f| f == name)
+    const RESERVED: [&str; 22] = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    let ext_ok = Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| crate::sounds::EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+    !name.contains(['/', '\\', ':']) && !name.ends_with([' ', '.']) && !RESERVED.contains(&stem.as_str()) && ext_ok
+        && Path::new(name).file_name().is_some_and(|f| f == name)
 }
 
 /// Datei lesen und prüfen; Fehler in Worten.
@@ -58,14 +63,23 @@ pub fn parse(bytes: &[u8]) -> Result<Backup, String> {
     if let Some(bad) = b.sounds.sounds.iter().map(|s| &s.file).chain(b.sound_files.keys()).find(|f| !plain_name(f)) {
         return Err(format!("Ungültiger Dateiname in der Sicherung: {bad}"));
     }
+    // nur Audiodateien, die ein Sound auch benutzt – nie fremde Dateien in den Ordner schreiben
+    if let Some(bad) = b.sound_files.keys().find(|f| !b.sounds.sounds.iter().any(|s| &s.file == *f)) {
+        return Err(format!("Fremde Datei in der Sicherung: {bad}"));
+    }
     Ok(b)
 }
 
 /// Audiodateien der Sicherung in `dir` schreiben.
+/// Erst alles prüfen, dann schreiben: eine beschädigte Datei lässt den Ordner unangetastet.
 pub fn write_sound_files(b: &Backup, dir: &Path) -> Result<(), String> {
+    let files: Vec<(&String, Vec<u8>)> = b
+        .sound_files
+        .iter()
+        .map(|(name, data)| B64.decode(data).map(|d| (name, d)).map_err(|_| format!("{name}: beschädigt")))
+        .collect::<Result<_, _>>()?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for (name, data) in &b.sound_files {
-        let bytes = B64.decode(data).map_err(|_| format!("{name}: beschädigt"))?;
+    for (name, bytes) in files {
         std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
     }
     Ok(())
@@ -122,5 +136,22 @@ mod tests {
             assert!(parse(&serde_json::to_vec(&b).unwrap()).is_err(), "{bad}");
         }
         assert!(parse(br#"{"macroboard_backup": 1}"#).is_ok());
+        // fremde Dateien (nicht von einem Sound benutzt, falsche Endung) oder Gerätenamen nie schreiben
+        for (file, used) in [("evil.exe", true), ("x.mp3", false), ("NUL.mp3", true), ("com3.wav", true), ("a.mp3.", true)] {
+            let mut b = Backup { macroboard_backup: 1, sounds: if used { lib(file) } else { lib("s1.mp3") }, ..Default::default() };
+            b.sound_files.insert(file.into(), "AA==".into());
+            assert!(parse(&serde_json::to_vec(&b).unwrap()).is_err(), "{file}");
+        }
+    }
+
+    #[test]
+    fn broken_file_writes_nothing() {
+        let d = tmp("broken");
+        let mut b = Backup { macroboard_backup: 1, ..Default::default() };
+        b.sound_files.insert("a.mp3".into(), "AA==".into());
+        b.sound_files.insert("b.mp3".into(), "!!kaputt".into()); // write prüft selbst, auch ohne parse
+        assert!(write_sound_files(&b, &d).is_err());
+        assert!(!d.join("a.mp3").exists());
+        let _ = std::fs::remove_dir_all(d);
     }
 }
