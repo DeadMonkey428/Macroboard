@@ -28,6 +28,7 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-dialog = "2.8.4"
 png = "0.18"
 base64 = "0.23"
+rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav", "flac", "vorbis"] }
 
 
 [target.'cfg(windows)'.dependencies]

@@ -5,6 +5,7 @@ use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
 use crate::fwupdate;
 use crate::oled::{face_of, OledCache, SyncGate};
+use crate::sounds::{self, Library, SoundPlayer};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -41,6 +42,8 @@ pub struct State {
     pub proto: Option<u32>,
     /// Eigene OLED-Designs (Editor-Dokumente) je Taste
     pub oled_custom: std::collections::BTreeMap<u8, Value>,
+    /// Soundboard-Bibliothek (Sounds + Gesamtlautstärke)
+    pub sounds: Library,
 }
 
 pub struct Shared {
@@ -51,6 +54,9 @@ pub struct Shared {
     oled: Mutex<OledCache>,
     oled_path: PathBuf,
     oled_sync: SyncGate,
+    sounds_path: PathBuf,
+    sounds_dir: PathBuf,
+    player: SoundPlayer,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -65,8 +71,13 @@ impl Shared {
         let oled_path = actions_path.with_file_name("oled_icons.json");
         let oled = OledCache::load(&oled_path);
         let oled_custom = oled.custom_docs();
+        let sounds_path = actions_path.with_file_name("sounds.json");
+        let sounds = Library::load(&sounds_path);
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, sounds, ..Default::default() }),
+            sounds_dir: actions_path.with_file_name("sounds"),
+            sounds_path,
+            player: SoundPlayer::start(),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
             actions_path,
@@ -114,6 +125,96 @@ impl Shared {
         }
         self.autosave.lock().unwrap().changed(self.now());
         self.emit_state(app);
+    }
+
+    // --- Soundboard ---
+
+    /// Bibliothek ändern, speichern, Oberfläche informieren.
+    fn edit_sounds<T>(&self, app: &AppHandle, f: impl FnOnce(&mut Library) -> T) -> Result<T, String> {
+        let (r, lib) = {
+            let mut s = self.state.lock().unwrap();
+            let r = f(&mut s.sounds);
+            (r, s.sounds.clone())
+        };
+        self.emit_state(app);
+        lib.save(&self.sounds_path).map_err(|e| format!("Sounds nicht gespeichert: {e}"))?;
+        Ok(r)
+    }
+
+    /// Dateien hinzufügen; liefert die IDs der neuen Sounds. Fehlerhafte Dateien werden gemeldet, die übrigen trotzdem übernommen.
+    pub fn add_sounds(&self, app: &AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+        let dir = self.sounds_dir.clone();
+        let (ids, errors) = self.edit_sounds(app, |lib| {
+            let (mut ids, mut errors) = (vec![], vec![]);
+            for p in &paths {
+                match lib.add(&dir, std::path::Path::new(p)) {
+                    Ok(s) => ids.push(s.id),
+                    Err(e) => errors.push(e),
+                }
+            }
+            (ids, errors)
+        })?;
+        if !errors.is_empty() {
+            self.report_error(app, errors.join("; "));
+        }
+        Ok(ids)
+    }
+
+    /// Sound löschen; Tasten, die ihn abspielen, werden geleert.
+    pub fn remove_sound(&self, app: &AppHandle, id: String) -> Result<(), String> {
+        let dir = self.sounds_dir.clone();
+        self.edit_sounds(app, |lib| lib.remove(&dir, &id))?;
+        let keys = sounds::keys_with_sound(&self.state.lock().unwrap().actions, &id);
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let config = self.state.lock().unwrap().config.clone();
+        if let Some(mut config) = config {
+            for k in &keys {
+                if let Some(entry) = k.parse::<usize>().ok().and_then(|i| config["keys"].get_mut(i)) {
+                    *entry = json!({"type": "none"});
+                }
+            }
+            self.set_config(app, config);
+        }
+        for k in keys {
+            if let Ok(key) = k.parse() {
+                self.set_action(app, key, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Name und/oder Lautstärke eines Sounds ändern.
+    pub fn update_sound(&self, app: &AppHandle, id: String, name: Option<String>, volume: Option<f32>) -> Result<(), String> {
+        self.edit_sounds(app, |lib| {
+            if let Some(s) = lib.sounds.iter_mut().find(|s| s.id == id) {
+                if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                    s.name = n;
+                }
+                if let Some(v) = volume {
+                    s.volume = v.clamp(0.0, 1.0);
+                }
+            }
+        })
+    }
+
+    pub fn set_sound_master(&self, app: &AppHandle, volume: f32) -> Result<(), String> {
+        self.edit_sounds(app, |lib| lib.master = volume.clamp(0.0, 1.0))
+    }
+
+    /// Sound abspielen bzw. stoppen, falls er läuft. Ok(true) = läuft jetzt.
+    pub fn toggle_sound(&self, id: &str) -> Result<bool, String> {
+        let (path, volume) = {
+            let s = self.state.lock().unwrap();
+            let snd = s.sounds.get(id).ok_or("Sound nicht mehr in der Bibliothek")?;
+            (self.sounds_dir.join(&snd.file), snd.volume * s.sounds.master)
+        };
+        self.player.toggle(id, path, volume)
+    }
+
+    pub fn stop_sounds(&self) {
+        self.player.stop_all();
     }
 
     pub fn set_action(&self, app: &AppHandle, key: u8, action: Option<Action>) -> Result<(), String> {
@@ -463,6 +564,13 @@ impl Shared {
         let Some(action) = action else { return };
         let (me, app) = (self.clone(), app.clone());
         thread::spawn(move || {
+            if action.kind == "sound" {
+                if let Err(e) = me.toggle_sound(&action.target) {
+                    let name = if action.label.is_empty() { "Sound" } else { &action.label };
+                    me.report_error(&app, format!("{name}: {e}"));
+                }
+                return;
+            }
             if let Err(e) = actions::plan_launch(&action).and_then(|l| actions::run(&l)) {
                 let name = if action.label.is_empty() { &action.target } else { &action.label };
                 me.report_error(&app, format!("{name}: {e}"));

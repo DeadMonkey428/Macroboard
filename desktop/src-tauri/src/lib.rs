@@ -1,3 +1,4 @@
+mod sounds;
 mod actions;
 mod app;
 mod autosave;
@@ -34,6 +35,36 @@ fn set_action(app: AppHandle, shared: S, key: u8, action: Option<actions::Action
 #[tauri::command]
 fn set_oled_custom(app: AppHandle, shared: S, key: u8, doc: Option<Value>, data: Option<String>) {
     shared.set_oled_custom(&app, key, doc.zip(data));
+}
+
+#[tauri::command(async)]
+fn add_sounds(app: AppHandle, shared: S, paths: Vec<String>) -> Result<Vec<String>, String> {
+    shared.add_sounds(&app, paths)
+}
+
+#[tauri::command]
+fn remove_sound(app: AppHandle, shared: S, id: String) -> Result<(), String> {
+    shared.remove_sound(&app, id)
+}
+
+#[tauri::command]
+fn update_sound(app: AppHandle, shared: S, id: String, name: Option<String>, volume: Option<f32>) -> Result<(), String> {
+    shared.update_sound(&app, id, name, volume)
+}
+
+#[tauri::command]
+fn set_sound_master(app: AppHandle, shared: S, volume: f32) -> Result<(), String> {
+    shared.set_sound_master(&app, volume)
+}
+
+#[tauri::command(async)]
+fn play_sound(shared: S, id: String) -> Result<bool, String> {
+    shared.toggle_sound(&id)
+}
+
+#[tauri::command]
+fn stop_sounds(shared: S) {
+    shared.stop_sounds();
 }
 
 #[tauri::command(async)]
@@ -139,7 +170,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, play_sound, stop_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
