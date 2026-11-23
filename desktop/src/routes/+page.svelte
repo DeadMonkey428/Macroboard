@@ -12,6 +12,7 @@
   import StatusPill from "$lib/components/StatusPill.svelte";
   import BoardPanel from "$lib/components/BoardPanel.svelte";
   import OledEditor from "$lib/components/OledEditor.svelte";
+  import TestMode from "$lib/components/TestMode.svelte";
 
   let selected = $state(0);
   let page: "board" | "settings" = $state("board");
@@ -51,12 +52,15 @@
     <div class="brand"><span class="logo">▦</span> MacroBoard</div>
     <div class="right">
       <StatusPill />
+      <TestMode part="toggle" />
       <button class="gear" class:active={page === "settings"} title="Einstellungen"
         onclick={() => (page = page === "settings" ? "board" : "settings")}>
         {page === "settings" ? "✕ Schließen" : "⚙ Einstellungen"}
       </button>
     </div>
   </header>
+
+  <TestMode part="panel" />
 
   {#if $appState?.update_mode}
     <div class="banner">

@@ -3,6 +3,7 @@ import { get, writable } from "svelte/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Leds } from "./leds";
+import { describeAction, pushLog, type LogEntry } from "./testLog";
 
 export type KeyEntry =
   | { type: "none" }
@@ -37,9 +38,10 @@ export interface AppState {
   /** konfigurierte OLED-Plätze (Protokoll v4) */
   oled_slots: number[];
   proto: number | null;
-  /** Eigene OLED-Designs (Editor-Dokumente) je Taste */
   /** eigene OLED-Designs: Dokument + die ans Board gesendeten Pixel (Base64) */
   oled_custom: Record<string, { doc: unknown; data: string }>;
+  /** Test-Modus (Protokoll v5): Board tippt nichts, App startet nichts */
+  test_mode: boolean;
 }
 
 export const appState = writable<AppState | null>(null);
@@ -51,6 +53,8 @@ export const lastError = writable<string | null>(null);
 export const oledEditor = writable<number | null>(null);
 /** KeyboardEvent.code → Beschriftung im Tastaturlayout des PCs (WebView2 kennt getLayoutMap) */
 export const keyLayout = writable<Map<string, string> | undefined>(undefined);
+/** Test-Modus: simulierte Aktionen, neueste zuerst */
+export const testLog = writable<LogEntry[]>([]);
 
 export async function init() {
   await listen<AppState>("state", (e) => appState.set(e.payload));
@@ -58,6 +62,12 @@ export async function init() {
     const { key, down } = e.payload;
     pressedKeys.update((p) => p.map((v, i) => (i === key ? down : v)));
     if (down) pressedAt.update((p) => p.map((v, i) => (i === key ? Date.now() : v)));
+    const s = get(appState);
+    if (down && s?.test_mode && s.config) {
+      const text = describeAction(s.config.keys[key], s.actions.keys[String(key)], get(keyLayout));
+      const time = new Date().toLocaleTimeString("de-CH");
+      testLog.update((l) => pushLog(l, { time, key, text }));
+    }
   });
   await listen<string>("error", (e) => lastError.set(e.payload));
   appState.set(await invoke<AppState>("get_state"));

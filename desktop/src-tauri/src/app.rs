@@ -35,6 +35,7 @@ pub struct State {
     pub displays: Vec<u8>,
     /// Board im Update-Modus: Icons werden angezeigt, aber nicht gespeichert
     pub update_mode: bool,
+    pub test_mode: bool,
     /// v4: konfigurierte OLED-Plätze
     pub oled_slots: Vec<u8>,
     pub proto: Option<u32>,
@@ -222,6 +223,18 @@ impl Shared {
         });
     }
 
+    /// Test-Modus ein/aus (Board tippt nichts, App startet nichts). Nur im RAM des Boards.
+    pub fn set_test_mode(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        match self.request(json!({"cmd": "set_test_mode", "on": on}), Duration::from_secs(2)) {
+            Ok(_) => {
+                self.state.lock().unwrap().test_mode = on;
+                self.emit_state(app);
+                Ok(())
+            }
+            Err(e) => Err(format!("Test-Modus nicht umgeschaltet: {e:?}")),
+        }
+    }
+
     pub fn set_oled_slots(self: &Arc<Self>, app: &AppHandle, slots: Vec<u8>) -> Result<(), String> {
         match self.request(json!({"cmd": "set_oled_slots", "slots": slots}), Duration::from_secs(3)) {
             Ok(_) => {
@@ -346,6 +359,7 @@ impl Shared {
             s.time_ms_at = hello.map(|h| (h.time_ms, unix_ms()));
             s.displays = hello.map(|h| h.displays.clone()).unwrap_or_default();
             s.update_mode = hello.is_some_and(|h| h.update_mode);
+            s.test_mode = hello.is_some_and(|h| h.test_mode);
             s.oled_slots = hello.map(|h| h.oled_slots.clone()).unwrap_or_default();
             s.proto = hello.map(|h| h.proto);
         }
@@ -378,7 +392,7 @@ impl Shared {
                         break;
                     }
                     Err(BoardError::TooOld(_)) => {
-                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0, displays: vec![], update_mode: false, oled_slots: vec![] };
+                        let h = board::Hello { port: name.clone(), fw: "alt".into(), proto: 1, time_ms: 0, displays: vec![], update_mode: false, oled_slots: vec![], test_mode: false };
                         self.set_connection(&app, "too_old", Some(&h));
                         break;
                     }
@@ -441,8 +455,8 @@ impl Shared {
                 .and_then(|c| c["keys"].get(key as usize))
                 .map(|k| k["type"] == "host")
                 .unwrap_or(false);
-            if !is_host {
-                return;
+            if !is_host || s.test_mode {
+                return; // Test-Modus: die Oberfläche zeigt die Aktion nur an
             }
             s.actions.keys.get(&key.to_string()).cloned()
         };

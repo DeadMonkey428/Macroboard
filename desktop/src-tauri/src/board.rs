@@ -25,6 +25,8 @@ pub struct Hello {
     pub displays: Vec<u8>,
     /// v3: Board im Update-Modus (Taste 1 beim Einstecken) – Icons werden nicht gespeichert
     pub update_mode: bool,
+    /// Test-Modus: Board tippt nichts (v5; ältere Boards: immer aus)
+    pub test_mode: bool,
     /// v4: konfigurierte OLED-Plätze (settings.toml); `displays` = davon gefundene
     pub oled_slots: Vec<u8>,
 }
@@ -82,6 +84,7 @@ pub fn parse_hello(v: &Value, port: &str) -> Result<Hello, BoardError> {
         displays: key_list(&v["displays"]),
         oled_slots: key_list(&v["oled_slots"]),
         update_mode: v["update_mode"].as_bool().unwrap_or(false),
+        test_mode: v["test_mode"].as_bool().unwrap_or(false),
     })
 }
 
@@ -403,6 +406,9 @@ mod tests {
         assert_eq!((h.proto, h.displays.clone(), h.update_mode), (3, vec![0, 1, 4], true));
         let v4 = r#"{"ok":true,"device":"macroboard","proto":4,"fw":"circuitpython-0.5","displays":[0],"oled_slots":[0,1],"update_mode":false}"#;
         assert_eq!(hello(&mut fake(&[], &[&[v4]]), "COM11").unwrap().oled_slots, vec![0, 1]);
+        let v5 = r#"{"ok":true,"device":"macroboard","proto":5,"fw":"circuitpython-0.8","test_mode":true}"#;
+        assert!(hello(&mut fake(&[], &[&[v5]]), "COM11").unwrap().test_mode);
+        assert!(!hello(&mut fake(&[], &[&[v4]]), "COM11").unwrap().test_mode); // v4 kennt ihn nicht → aus
         // v2-Board: keine Displays
         let h = hello(&mut fake(&[], &[&[HELLO2]]), "COM14").unwrap();
         assert_eq!((h.displays.clone(), h.update_mode), (vec![], false));

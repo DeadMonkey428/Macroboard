@@ -85,3 +85,10 @@ Regeln:
 - Im Update-Modus: beide Befehle → `{"ok":false,"error":"update_mode"}`; die App kopiert dann direkt aufs beschreibbare Laufwerk CIRCUITPY (ebenso bei Boards mit Protokoll < 4).
 - Neustart per Hard-Reset, weil ein Soft-Reload `boot.py` überspringt – das Dateisystem bliebe dann für die Firmware schreibgeschützt. Die `files`-Liste muss in eine Zeile (2048 Bytes) passen.
 - Laufwerks-Weg: Die App kopiert nur auf ein einziges gefundenes, beschreibbares CIRCUITPY-Laufwerk und erst nach Rückfrage mit Laufwerksbuchstaben; liegt dort keine `protocol.py` mit `"macroboard"`, warnt sie zusätzlich. `settings.toml` und `/icons` werden nie überschrieben.
+
+## Test-Modus (v5)
+
+- `{"cmd":"set_test_mode","on":true|false}` → `{"ok":true,"test_mode":<bool>}`. Im Test-Modus schickt das Board keine Tastendrücke und Medientasten an den PC (auch keine Wiederholungen); Tastenereignisse, LEDs und OLED-Invertieren laufen normal. Beim Einschalten lässt es alle gehaltenen Tasten los.
+- Nur im RAM: nach jedem Neustart aus, und das Board schaltet ihn selbst ab, sobald der Datenkanal am PC geschlossen wird (DTR weg) – es bleibt nie unbemerkt „stumm“.
+- `hello` meldet `test_mode`. Die App startet im Test-Modus keine Programme und listet stattdessen, was passiert wäre.
+- `on` kein Wahrheitswert → Fehler.
