@@ -31,9 +31,12 @@
     if (codes.includes(m)) setCodes(codes.filter((c) => c !== m));
     else if (fits(codes, m)) setCodes([m, ...codes]);
   }
-  let pick = $state(4);
-  function addKey() {
-    if (fits(codes, pick)) setCodes([...codes, pick]);
+  // Auswahl fügt die Taste sofort hinzu (vorher brauchte es zusätzlich „+ Taste“ – leicht übersehen)
+  function addKey(e: Event) {
+    const sel = e.currentTarget as HTMLSelectElement;
+    const pick = Number(sel.value);
+    sel.value = "";
+    if (pick && fits(codes, pick)) setCodes([...codes, pick]);
   }
 
   // --- Aufnehmen über die physische Tastenposition (Logik in recorder.ts, getestet) ---
@@ -156,10 +159,10 @@
       {/each}
     </div>
     <div class="row">
-      <select bind:value={pick}>
+      <select onchange={addKey} value="">
+        <option value="" disabled>+ Taste hinzufügen …</option>
         {#each KEY_LIST as [c, n]}<option value={c}>{n}</option>{/each}
       </select>
-      <button onclick={addKey}>+ Taste</button>
     </div>
   {:else if isAppEntry(entry)}
     <div class="apps">
