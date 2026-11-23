@@ -12,6 +12,8 @@ const CONSUMER_MUTE: u64 = 226;
 pub struct Audio {
     pub mic: Option<bool>,
     pub speaker: Option<bool>,
+    /// Lautstärke des Wiedergabegeräts 0–1 (Live-OLED)
+    pub volume: Option<f32>,
 }
 
 /// Farbe je Taste (9): Mikro-Tasten rot, wenn das Mikro stumm ist; „Stumm“-Medientasten rot, wenn der Lautsprecher stumm ist.
@@ -19,14 +21,16 @@ pub fn status_colors(config: &Value, actions: &Actions, audio: Audio) -> Vec<Opt
     (0..9)
         .map(|i| {
             let key = &config["keys"][i];
-            let on = match key["type"].as_str() {
-                Some("host") => actions.keys.get(&i.to_string()).is_some_and(|a| a.kind == "mic") && audio.mic == Some(true),
-                Some("consumer") => key["code"].as_u64() == Some(CONSUMER_MUTE) && audio.speaker == Some(true),
-                _ => false,
-            };
+            let on = (is_mic_key(config, actions, i) && audio.mic == Some(true))
+                || (key["type"] == "consumer" && key["code"].as_u64() == Some(CONSUMER_MUTE) && audio.speaker == Some(true));
             on.then_some(RED)
         })
         .collect()
+}
+
+/// Taste schaltet beim Tippen das Mikro (host + Aktion mic)?
+pub fn is_mic_key(config: &Value, actions: &Actions, i: usize) -> bool {
+    config["keys"][i]["type"] == "host" && actions.keys.get(&i.to_string()).is_some_and(|a| a.kind == "mic")
 }
 
 #[cfg(test)]
@@ -52,23 +56,23 @@ mod tests {
     #[test]
     fn mic_key_red_only_while_muted() {
         let (c, a) = setup();
-        let on = status_colors(&c, &a, Audio { mic: Some(true), speaker: Some(false) });
+        let on = status_colors(&c, &a, Audio { mic: Some(true), speaker: Some(false), volume: None });
         assert_eq!(on[0], Some(RED));
         assert!(on.iter().enumerate().all(|(i, x)| i == 0 || x.is_none()), "{on:?}");
-        assert!(status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(false) }).iter().all(Option::is_none));
+        assert!(status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(false), volume: None }).iter().all(Option::is_none));
         assert!(status_colors(&c, &a, Audio::default()).iter().all(Option::is_none)); // unbekannt = aus
     }
 
     #[test]
     fn mute_media_key_red_while_speaker_muted() {
         let (c, a) = setup();
-        let on = status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(true) });
+        let on = status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(true), volume: None });
         assert_eq!(on[1], Some(RED));
         assert_eq!(on.iter().filter(|x| x.is_some()).count(), 1);
     }
 
     #[test]
     fn always_nine_entries_even_without_config() {
-        assert_eq!(status_colors(&json!(null), &Actions::default(), Audio { mic: Some(true), speaker: Some(true) }), vec![None; 9]);
+        assert_eq!(status_colors(&json!(null), &Actions::default(), Audio { mic: Some(true), speaker: Some(true), volume: None }), vec![None; 9]);
     }
 }

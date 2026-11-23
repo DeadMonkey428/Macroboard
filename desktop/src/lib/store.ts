@@ -81,7 +81,13 @@ export interface AppState {
   active_profile: string | null;
   /** zuletzt aktives fremdes Programm (exe) */
   last_exe: string | null;
+  /** Live-Anzeige je OLED-Taste (v8) */
+  oled_live: Record<string, LiveWidget>;
 }
+
+export type LiveWidget = "clock" | "cpu" | "volume" | "song";
+/** Live-Bild, das ein Display gerade zeigt (Seitenformat); fehlt = gespeichertes Icon */
+export const oledLive = writable<Record<number, Uint8Array>>({});
 
 export const appState = writable<AppState | null>(null);
 /** Was gerade bearbeitet wird: Profil (null = Standard), Ebene, Geste. */
@@ -166,6 +172,14 @@ export async function init() {
   });
   await listen<{ id: string; type: string }>("fire", (e) => log(e.payload.id));
   await listen<string>("error", (e) => lastError.set(e.payload));
+  await listen<{ key: number; data: string | null }>("oled_live", ({ payload: { key, data } }) =>
+    oledLive.update((m) => {
+      const next = { ...m };
+      if (data) next[key] = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      else delete next[key];
+      return next;
+    }),
+  );
   appState.set(await invoke<AppState>("get_state"));
   try {
     const kb = (navigator as unknown as { keyboard?: { getLayoutMap(): Promise<Map<string, string>> } }).keyboard;

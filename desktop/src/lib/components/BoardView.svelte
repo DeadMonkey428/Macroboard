@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { appState, current, keyLayout, pressedKeys, releasedAt } from "$lib/store";
+  import { appState, current, keyLayout, oledLive, pressedKeys, releasedAt } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace } from "$lib/labels";
   import { iconFor } from "$lib/icons";
@@ -95,7 +95,7 @@
         <span class="gest" title="Auch beim Halten / Doppeltippen belegt">{full?.hold ? "⏱" : ""}{full?.double ? "2×" : ""}</span>
       {/if}
       {#if displays.has(i) && plainView}
-        <canvas class="oled" width={W} height={H} use:oled={$oledPreview[i]} title="OLED-Vorschau"></canvas>
+        <canvas class="oled" width={W} height={H} use:oled={$oledLive[i] ?? $oledPreview[i]} title="OLED-Vorschau"></canvas>
       {:else if entry.type === "host" && icons[i]}
         <img class="appicon" src={icons[i]} alt="" />
       {:else}

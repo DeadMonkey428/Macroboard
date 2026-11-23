@@ -25,7 +25,7 @@ impl AudioMonitor {
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 };
-                *st.lock().unwrap() = Audio { mic: imp::muted(true), speaker: imp::muted(false) };
+                *st.lock().unwrap() = Audio { mic: imp::muted(true), speaker: imp::muted(false), volume: imp::level(false) };
                 // erst nach dem Neulesen antworten – der Aufrufer zeigt das Licht dann sofort richtig
                 if let Some((reply, r)) = reply {
                     let _ = reply.send(r);
@@ -74,6 +74,11 @@ mod imp {
         unsafe { v.GetMute().ok().map(|b| b.as_bool()) }
     }
 
+    pub fn level(mic: bool) -> Option<f32> {
+        let v = volume(mic).ok()?;
+        unsafe { v.GetMasterVolumeLevelScalar().ok() }
+    }
+
     pub fn toggle(mic: bool) -> Result<bool, String> {
         let v = volume(mic).map_err(|_| if mic { "Kein Mikrofon gefunden" } else { "Kein Wiedergabegerät gefunden" }.to_string())?;
         unsafe {
@@ -88,6 +93,9 @@ mod imp {
 mod imp {
     pub fn init() {}
     pub fn muted(_mic: bool) -> Option<bool> {
+        None
+    }
+    pub fn level(_mic: bool) -> Option<f32> {
         None
     }
     pub fn toggle(_mic: bool) -> Result<bool, String> {

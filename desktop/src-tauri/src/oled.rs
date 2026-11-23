@@ -27,6 +27,9 @@ pub struct OledCache {
     /// Eigene Designs aus dem OLED-Editor – haben Vorrang und gelten unabhängig von der Belegung
     #[serde(default)]
     pub custom: BTreeMap<String, Custom>,
+    /// Live-Anzeige je Taste (Uhr, CPU, …) – liegt nur im RAM des Boards über dem Icon
+    #[serde(default)]
+    pub live: BTreeMap<String, crate::oled_live::Widget>,
 }
 
 /// Kanonisches JSON (Schlüssel sortiert, ohne Leerzeichen) – unabhängig von der Reihenfolge, in der
@@ -77,6 +80,17 @@ impl OledCache {
             Some((doc, data)) => self.custom.insert(key.to_string(), Custom { doc, data }),
             None => self.custom.remove(&key.to_string()),
         };
+    }
+
+    pub fn set_live(&mut self, key: u8, w: Option<crate::oled_live::Widget>) {
+        match w {
+            Some(w) => self.live.insert(key.to_string(), w),
+            None => self.live.remove(&key.to_string()),
+        };
+    }
+
+    pub fn live_map(&self) -> BTreeMap<u8, crate::oled_live::Widget> {
+        self.live.iter().filter_map(|(k, w)| Some((k.parse().ok()?, *w))).collect()
     }
 
     /// Editor-Dokumente je Taste (für die Oberfläche).

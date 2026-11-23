@@ -8,6 +8,9 @@ use crate::board::{self, BoardError, Event, PortInfo, Request};
 use crate::fwupdate;
 use crate::keymap::{self, Profile};
 use crate::macros;
+use crate::oled_live::{self, Widget};
+use crate::pcinfo::{self, CpuMeter, NowPlaying};
+use base64::Engine;
 use crate::oled::{face_of, OledCache, SyncGate};
 use crate::sounds::{self, Library, SoundPlayer};
 use serde::Serialize;
@@ -57,6 +60,8 @@ pub struct State {
     pub active_profile: Option<String>,
     /// zuletzt aktives fremdes Programm (exe) – „Programm hinzufügen“ in der Oberfläche
     pub last_exe: Option<String>,
+    /// Live-Anzeige je OLED-Taste (v8)
+    pub oled_live: std::collections::BTreeMap<u8, Widget>,
 }
 
 impl State {
@@ -89,6 +94,10 @@ pub struct Shared {
     profile_sent: Mutex<Option<Option<String>>>,
     /// Ein Makro läuft – ein weiterer Druck startet es nicht doppelt
     macro_busy: AtomicBool,
+    now_playing: NowPlaying,
+    cpu: Mutex<(CpuMeter, Option<f32>)>,
+    /// Was die Displays gerade live zeigen (Taste → Bild); fehlt = gespeichertes Icon
+    live_sent: Mutex<std::collections::BTreeMap<u8, Vec<u8>>>,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -103,12 +112,16 @@ impl Shared {
         let oled_path = actions_path.with_file_name("oled_icons.json");
         let oled = OledCache::load(&oled_path);
         let oled_custom = oled.custom_docs();
+        let oled_live = oled.live_map();
         let sounds_path = actions_path.with_file_name("sounds.json");
         let sounds = Library::load(&sounds_path);
         let profiles_path = actions_path.with_file_name("profiles.json");
         let profiles = keymap::load(&profiles_path);
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, sounds, profiles, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, ..Default::default() }),
+            now_playing: NowPlaying::start(),
+            cpu: Mutex::new((CpuMeter::default(), None)),
+            live_sent: Mutex::new(Default::default()),
             profiles_path,
             profile_sent: Mutex::new(None),
             macro_busy: AtomicBool::new(false),
@@ -381,6 +394,66 @@ impl Shared {
         self.sync_oled_bg(app);
     }
 
+    /// Live-Anzeige für eine OLED-Taste wählen (None = wieder das Icon).
+    pub fn set_oled_live(&self, app: &AppHandle, key: u8, widget: Option<Widget>) {
+        let live = {
+            let mut c = self.oled.lock().unwrap();
+            c.set_live(key, widget);
+            if let Err(e) = c.save(&self.oled_path) {
+                eprintln!("oled_icons.json nicht gespeichert: {e}");
+            }
+            c.live_map()
+        };
+        self.state.lock().unwrap().oled_live = live;
+        self.emit_state(app);
+        self.sync_live(app);
+    }
+
+    /// Live-Bilder (v8, show_icon – nur RAM, schnell): Widgets je Taste und „STUMM“ auf Mikro-Tasten.
+    /// Geschickt wird nur, was sich geändert hat; die Oberfläche bekommt dasselbe Bild für die Vorschau.
+    fn sync_live(&self, app: &AppHandle) {
+        let plan: Vec<(u8, Option<Vec<u8>>)> = {
+            let s = self.state.lock().unwrap();
+            if s.connection != "connected" || s.proto.unwrap_or(0) < 8 || s.displays.is_empty() {
+                return;
+            }
+            let (map, actions) = s.active_map();
+            let info = (!s.oled_live.is_empty()).then(|| oled_live::Info {
+                time: pcinfo::local_time(),
+                cpu: self.cpu.lock().unwrap().1,
+                volume: s.audio.volume,
+                speaker_muted: s.audio.speaker == Some(true),
+                song: self.now_playing.get(),
+            });
+            s.displays
+                .iter()
+                .map(|&k| {
+                    let img = match (s.oled_live.get(&k), &info) {
+                        (Some(w), Some(i)) => Some(oled_live::render(*w, i)),
+                        _ if status::is_mic_key(map, actions, k as usize) && s.audio.mic == Some(true) => Some(oled_live::mic_muted()),
+                        _ => None,
+                    };
+                    (k, img)
+                })
+                .collect()
+        };
+        let mut sent = self.live_sent.lock().unwrap();
+        for (k, img) in plan {
+            if sent.get(&k) == img.as_ref() {
+                continue;
+            }
+            let data = img.as_ref().map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+            if self.send(json!({"cmd": "show_icon", "key": k, "data": data})).is_none() {
+                return;
+            }
+            let _ = app.emit("oled_live", json!({"key": k, "data": data}));
+            match img {
+                Some(b) => sent.insert(k, b),
+                None => sent.remove(&k),
+            };
+        }
+    }
+
     /// OLED-Abgleich im Hintergrund anstoßen – nie mehrere gleichzeitig (siehe SyncGate).
     fn sync_oled_bg(self: &Arc<Self>, app: &AppHandle) {
         if !self.oled_sync.request() {
@@ -413,6 +486,7 @@ impl Shared {
                 None => json!({"cmd": "clear_icon", "key": key}),
             };
             let Some(rx) = self.send(msg) else { return };
+            self.live_sent.lock().unwrap().remove(&key); // set_icon/clear_icon zeigt das gespeicherte Bild – Live neu schicken
             if let Ok(Err(BoardError::Board(e))) = rx.recv_timeout(Duration::from_secs(2))
                 && e == "update_mode"
                 && !std::mem::replace(&mut self.state.lock().unwrap().update_mode, true)
@@ -589,6 +663,7 @@ impl Shared {
         }
         *self.status_sent.lock().unwrap() = None; // Board hat nach Neustart/Trennen keinen Status mehr
         *self.profile_sent.lock().unwrap() = None; // … und kein Profil
+        self.live_sent.lock().unwrap().clear(); // … und keine Live-Bilder
         self.emit_state(app);
     }
 
@@ -753,6 +828,13 @@ impl Shared {
             thread::sleep(TIMER_TICK);
             if tick % 6 == 0 {
                 self.sync_profile(&app); // ~3× pro Sekunde reicht für einen Programmwechsel
+            }
+            if tick % 20 == 0 {
+                let mut c = self.cpu.lock().unwrap();
+                c.1 = c.0.sample(); // Auslastung über die letzte Sekunde
+            }
+            if tick % 5 == 0 {
+                self.sync_live(&app);
             }
             self.sync_status(&app);
             let outs = self.autosave.lock().unwrap().poll(self.now());

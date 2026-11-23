@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { appState, current, keyLayout, oledEditor, setSlot, setSlotAction, view, type Action, type PlainEntry, type Step } from "$lib/store";
+  import { invoke } from "@tauri-apps/api/core";
+  import { appState, current, keyLayout, lastError, oledEditor, setSlot, setSlotAction, view, type Action, type LiveWidget, type PlainEntry, type Step } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, isMacroKey, isMicKey, isSoundKey, type App } from "$lib/apps";
@@ -24,6 +25,11 @@
   const codes: number[] = $derived(entry.type === "combo" ? entry.codes : []);
   const v8 = $derived(($appState?.proto ?? 0) >= 8);
   const GESTURES = [["tap", "Tippen"], ["hold", "Halten"], ["double", "Doppelt"]] as const;
+  const LIVE: [LiveWidget | "", string][] = [["", "🖼 Bild"], ["clock", "🕒 Uhr"], ["cpu", "📈 CPU"], ["volume", "🔊 Lautstärke"], ["song", "🎵 Song"]];
+  const live = $derived($appState?.oled_live?.[String(index)] ?? "");
+  function setLive(w: string) {
+    invoke("set_oled_live", { key: index, widget: w || null }).catch((e) => lastError.set(String(e)));
+  }
 
   function setEntry(e: PlainEntry) {
     setSlot(index, e);
@@ -154,7 +160,14 @@
   <div class="head">
     <h3>Taste {index + 1}{$current.layer ? " · Ebene 2" : ""}</h3>
     {#if $appState?.displays.includes(index) && !$current.profile}
-      <button class="oledbtn" onclick={() => oledEditor.set(index)}>🖼 OLED bearbeiten</button>
+      <span class="oledrow">
+        {#if v8}
+          <select class="live" value={live} onchange={(e) => setLive(e.currentTarget.value)} title="Was das Display zeigt">
+            {#each LIVE as [w, name]}<option value={w}>{name}</option>{/each}
+          </select>
+        {/if}
+        {#if !live}<button class="oledbtn" onclick={() => oledEditor.set(index)}>🖼 OLED bearbeiten</button>{/if}
+      </span>
     {/if}
   </div>
   {#if v8}
@@ -266,6 +279,8 @@
   .head { display: flex; align-items: center; justify-content: space-between; }
   .head h3 { margin: 0; }
   .oledbtn { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
+  .oledrow { display: flex; gap: 6px; align-items: center; }
+  .live { font-size: 12px; padding: 3px 6px; }
   .apps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .apps button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; font-size: 13px; }
   .apps span { font-size: 16px; width: 20px; text-align: center; }
