@@ -73,14 +73,15 @@ Regeln:
 ## OLED-Plätze (v4)
 
 - `hello` meldet zusätzlich `oled_slots`: die laut `settings.toml` konfigurierten Plätze (Tasten-Indizes 0–8). `displays` = davon tatsächlich gefundene.
-- `{"cmd":"set_oled_slots","slots":[0,1,2,3,4]}` → `{"ok":true}`; die Firmware schreibt `MACROBOARD_OLEDS = "1,2,3,4,5"` (Tastennummern 1–9) in `settings.toml` (übrige Zeilen bleiben) und lädt sich nach der Antwort neu (Soft-Reload, ~0,2 s).
+- `{"cmd":"set_oled_slots","slots":[0,1,2,3,4]}` → `{"ok":true}`; die Firmware schreibt `MACROBOARD_OLEDS = "1,2,3,4,5"` (Tastennummern 1–9) in `settings.toml` (übrige Zeilen bleiben) und startet nach der Antwort neu (Hard-Reset über `microcontroller.reset()`, ~2 s; der USB-Port verschwindet kurz).
 - Fehler: `slots` keine Liste, Eintrag keine Zahl 0–8, doppelte Plätze; im Update-Modus `{"ok":false,"error":"update_mode"}`. Eine leere Liste ist erlaubt (keine Displays).
 - Achtung: ein Platz ohne Display legt den Multiplexer bis zum Abstecken lahm.
 
 ## Firmware-Update (v4)
 
 - `{"cmd":"write_file","path":"main.py","offset":0,"data":"<Base64, ≤ 1024 Bytes roh>"}` → `{"ok":true,"size":<Bytes in main.py.new>}`. `offset` 0 legt `<path>.new` neu an, sonst muss `offset` = aktuelle Größe der `.new`-Datei sein (sonst Fehler, nichts geschrieben). Unterordner unter `lib/` legt das Board selbst an.
-- `{"cmd":"commit_files","files":[{"path":"main.py","size":123,"crc32":456}]}` → prüft *alle* `.new` (Größe, CRC32 wie `binascii.crc32`/zlib, vorzeichenlos). Nur wenn alle stimmen: vorhandene Datei → `<path>.bak` (alte `.bak` wird ersetzt), `.new` → Datei; `{"ok":true}`, danach Soft-Reload. Sonst Fehler, nichts wird ersetzt. Doppelte Pfade oder leere Liste → Fehler.
+- `{"cmd":"commit_files","files":[{"path":"main.py","size":123,"crc32":456}]}` → prüft *alle* `.new` (Größe, CRC32 wie `binascii.crc32`/zlib, vorzeichenlos). Nur wenn alle stimmen: vorhandene Datei → `<path>.bak` (alte `.bak` wird ersetzt), `.new` → Datei; `{"ok":true}`, danach Hard-Reset (die App wartet bis zu 15 s auf die Antwort). Sonst Fehler, nichts wird ersetzt. Nach dem Neustart: grüne LEDs = Update ok (Markierung `/.update_ok` wird gelöscht), rote = Schreib-/Prüffehler. Doppelte Pfade oder leere Liste → Fehler.
 - Erlaubte Pfade: `main.py`, `boot.py`, `protocol.py`, `engine.py`, `leds.py`, `icons_store.py`, `files.py`, `font5x8.bin`, `lib/…` (keine leeren Teile, kein `.`/`..`, kein `\`, kein absoluter Pfad). Nie `settings.toml`, `code.py`, `/icons`.
 - Im Update-Modus: beide Befehle → `{"ok":false,"error":"update_mode"}`; die App kopiert dann direkt aufs beschreibbare Laufwerk CIRCUITPY (ebenso bei Boards mit Protokoll < 4).
-- `boot.py`-Änderungen wirken erst nach Ab-/Anstecken (Soft-Reload führt `boot.py` nicht aus). Die `files`-Liste muss in eine Zeile (2048 Bytes) passen.
+- Neustart per Hard-Reset, weil ein Soft-Reload `boot.py` überspringt – das Dateisystem bliebe dann für die Firmware schreibgeschützt. Die `files`-Liste muss in eine Zeile (2048 Bytes) passen.
+- Laufwerks-Weg: Die App kopiert nur auf ein einziges gefundenes, beschreibbares CIRCUITPY-Laufwerk und erst nach Rückfrage mit Laufwerksbuchstaben; liegt dort keine `protocol.py` mit `"macroboard"`, warnt sie zusätzlich. `settings.toml` und `/icons` werden nie überschrieben.
