@@ -4,6 +4,7 @@ mod audio;
 mod actions;
 mod app;
 mod autosave;
+mod backup;
 mod board;
 mod fwupdate;
 mod keymap;
@@ -36,6 +37,16 @@ fn set_config(app: AppHandle, shared: S, config: Value) {
 #[tauri::command]
 fn set_action(app: AppHandle, shared: S, slot: String, action: Option<actions::Action>) -> Result<(), String> {
     shared.set_action(&app, slot, action)
+}
+
+#[tauri::command(async)]
+fn export_backup(shared: S, path: String) -> Result<String, String> {
+    shared.export_backup(std::path::Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn import_backup(app: AppHandle, shared: S, path: String) -> Result<String, String> {
+    shared.inner().clone().import_backup(&app, std::path::Path::new(&path))
 }
 
 #[tauri::command]
@@ -76,6 +87,16 @@ fn update_sound(app: AppHandle, shared: S, id: String, name: Option<String>, vol
 #[tauri::command]
 fn set_sound_master(app: AppHandle, shared: S, volume: f32) -> Result<(), String> {
     shared.set_sound_master(&app, volume)
+}
+
+#[tauri::command]
+fn set_sound_mirror(app: AppHandle, shared: S, device: Option<String>) -> Result<(), String> {
+    shared.set_sound_mirror(&app, device)
+}
+
+#[tauri::command(async)]
+fn output_devices() -> Vec<String> {
+    sounds::output_devices()
 }
 
 #[tauri::command(async)]
@@ -196,7 +217,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, save_profile, delete_profile, set_oled_live, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, save_profile, delete_profile, set_oled_live, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

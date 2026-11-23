@@ -17,6 +17,12 @@
 
   const run = (p: Promise<unknown>) => p.catch((e) => lastError.set(String(e)));
 
+  // Zweitgerät (virtuelles Mikro): Liste beim Öffnen der Seite holen
+  let devices: string[] = $state([]);
+  $effect(() => {
+    invoke<string[]>("output_devices").then((d) => (devices = d), () => {});
+  });
+
   // Laufende Sounds abfragen, solange die Seite offen ist (Fehler still – nur Anzeige)
   $effect(() => {
     let alive = true;
@@ -78,6 +84,17 @@
     </label>
   </div>
 
+  <div class="mirror">
+    <label>🎙 Auch abspielen auf
+      <select value={lib.mirror ?? ""} onchange={(e) => run(invoke("set_sound_mirror", { device: e.currentTarget.value || null }))}>
+        <option value="">— nur Lautsprecher —</option>
+        {#each devices as d}<option value={d}>{d}</option>{/each}
+        {#if lib.mirror && !devices.includes(lib.mirror)}<option value={lib.mirror}>{lib.mirror} (nicht verbunden)</option>{/if}
+      </select>
+    </label>
+    <span class="hint">Für Discord/Teams: einen Eingang von Voicemeeter oder VB-Cable („CABLE Input“) wählen – dein Voice-Chat hört die Sounds dann mit.</span>
+  </div>
+
   {#if edit}
     <div class="edit">
       <input class="name" value={edit.name} title="Name" onchange={(e) => rename(edit, e.currentTarget.value)} />
@@ -112,6 +129,9 @@
 </div>
 
 <style>
+  .mirror { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+  .mirror select { margin-left: 6px; max-width: 360px; }
+  .mirror .hint { margin: 0; font-size: 12px; }
   .board { display: flex; flex-direction: column; gap: 14px; width: 100%; }
   .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .bar h2 { margin: 0 8px 0 0; font-size: 18px; }

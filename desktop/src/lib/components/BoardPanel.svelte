@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, open, save } from "@tauri-apps/plugin-dialog";
   import { appState, lastError } from "$lib/store";
 
   // --- Firmware ---
@@ -92,6 +92,22 @@
 
   // --- Autostart ---
   let autostart = $state(false);
+  // --- Sicherung ---
+  let backupMsg = $state("");
+  const FILTER = [{ name: "MacroBoard-Sicherung", extensions: ["json"] }];
+  async function exportBackup() {
+    const path = await save({ title: "Sicherung speichern", defaultPath: "MacroBoard-Sicherung.json", filters: FILTER });
+    if (path) invoke<string>("export_backup", { path }).then((m) => (backupMsg = m), (e) => lastError.set(String(e)));
+  }
+  async function importBackup() {
+    const path = await open({ title: "Sicherung einspielen", multiple: false, directory: false, filters: FILTER });
+    if (typeof path !== "string") return;
+    const ok = await ask("Sicherung einspielen?\n\nBelegung, Beleuchtung, Profile, Makros, OLED-Bilder und Sounds werden ersetzt.", {
+      title: "Sicherung einspielen", kind: "warning", okLabel: "Einspielen", cancelLabel: "Abbrechen",
+    });
+    if (ok) invoke<string>("import_backup", { path }).then((m) => (backupMsg = m), (e) => lastError.set(String(e)));
+  }
+
   async function toggleAutostart() {
     await invoke("set_autostart", { on: !autostart });
     autostart = await invoke<boolean>("get_autostart");
@@ -146,6 +162,16 @@
 {/if}
 
 <section>
+  <h3>Sicherung</h3>
+  <div class="buttons">
+    <button onclick={exportBackup}>💾 Exportieren …</button>
+    <button onclick={importBackup}>📂 Importieren …</button>
+  </div>
+  {#if backupMsg}<p class="hint ok">{backupMsg}</p>{/if}
+  <p class="hint">Eine Datei mit allem: Belegung, Beleuchtung, Profile, Makros, OLED-Bilder und Sounds – für ein zweites Board oder einen neuen PC.</p>
+</section>
+
+<section>
   <label class="check">
     <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
     Mit Windows starten (im Tray)
@@ -167,4 +193,5 @@
   .warn { color: var(--warn); }
   .ok { color: var(--ok); }
   .hint { margin: 0; }
+  .buttons { display: flex; gap: 8px; }
 </style>

@@ -24,6 +24,9 @@ pub struct Library {
     pub sounds: Vec<Sound>,
     #[serde(default = "one")]
     pub master: f32,
+    /// Zweites Ausgabegerät (Name), z. B. „CABLE Input“ von VB-Cable – so hören andere im Voice-Chat die Sounds
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<String>,
 }
 
 fn one() -> f32 {
@@ -32,7 +35,7 @@ fn one() -> f32 {
 
 impl Default for Library {
     fn default() -> Self {
-        Library { sounds: vec![], master: 1.0 }
+        Library { sounds: vec![], master: 1.0, mirror: None }
     }
 }
 
@@ -99,7 +102,7 @@ pub fn keys_with_sound(actions: &Actions, id: &str) -> Vec<String> {
 }
 
 enum Cmd {
-    Toggle { id: String, path: PathBuf, volume: f32, reply: Sender<Result<bool, String>> },
+    Toggle { id: String, path: PathBuf, volume: f32, mirror: Option<String>, reply: Sender<Result<bool, String>> },
     Stop { id: String },
     StopAll,
     Playing { reply: Sender<Vec<String>> },
@@ -115,25 +118,41 @@ impl SoundPlayer {
         let (tx, rx) = channel::<Cmd>();
         std::thread::spawn(move || {
             let mut sink: Option<rodio::MixerDeviceSink> = None;
-            let mut playing: HashMap<String, rodio::Player> = HashMap::new();
+            let mut mirror_sink: Option<(String, rodio::MixerDeviceSink)> = None;
+            let mut playing: HashMap<String, Vec<rodio::Player>> = HashMap::new();
             for cmd in rx {
-                playing.retain(|_, p| !p.empty());
+                playing.retain(|_, p| p.iter().any(|p| !p.empty()));
                 if playing.is_empty() {
-                    // ponytail: Gerät neu öffnen, wenn nichts läuft – folgt so einem Wechsel des Standardgeräts
+                    // ponytail: Geräte neu öffnen, wenn nichts läuft – folgt so einem Wechsel des Standardgeräts
                     // (Headset ein/aus); kostet beim ersten Sound ein paar ms
                     sink = None;
+                    mirror_sink = None;
                 }
                 match cmd {
-                    Cmd::Toggle { id, path, volume, reply } => {
+                    Cmd::Toggle { id, path, volume, mirror, reply } => {
                         // nochmal gedrückt, während er läuft → stoppen (Player beim Fallenlassen still)
                         if playing.remove(&id).is_some() {
                             let _ = reply.send(Ok(false));
                             continue;
                         }
-                        let r = start_sound(&mut sink, &path, volume).map(|p| {
-                            playing.insert(id, p);
-                            true
-                        });
+                        let main = match open_default(&mut sink).and_then(|s| start_sound(s, &path, volume)) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                                continue;
+                            }
+                        };
+                        let mut players = vec![main];
+                        // Zweitgerät: fehlt es, läuft der Sound trotzdem – mit Hinweis
+                        let r = match mirror {
+                            Some(name) => open_named(&mut mirror_sink, &name)
+                                .and_then(|s| start_sound(s, &path, volume))
+                                .map(|p| players.push(p))
+                                .map(|_| true)
+                                .map_err(|e| format!("Läuft nur am Lautsprecher – {e}")),
+                            None => Ok(true),
+                        };
+                        playing.insert(id, players);
                         let _ = reply.send(r);
                     }
                     Cmd::Stop { id } => {
@@ -149,11 +168,12 @@ impl SoundPlayer {
         SoundPlayer { tx }
     }
 
-    /// Abspielen bzw. stoppen, falls er schon läuft. Ok(true) = läuft jetzt.
-    pub fn toggle(&self, id: &str, path: PathBuf, volume: f32) -> Result<bool, String> {
+    /// Abspielen bzw. stoppen, falls er schon läuft (auf dem Standardgerät und ggf. dem Zweitgerät `mirror`).
+    /// Ok(true) = läuft jetzt.
+    pub fn toggle(&self, id: &str, path: PathBuf, volume: f32, mirror: Option<String>) -> Result<bool, String> {
         let (reply, rx) = channel();
         self.tx
-            .send(Cmd::Toggle { id: id.into(), path, volume: volume.clamp(0.0, 1.0), reply })
+            .send(Cmd::Toggle { id: id.into(), path, volume: volume.clamp(0.0, 1.0), mirror, reply })
             .map_err(|_| "Audio-Wiedergabe läuft nicht".to_string())?;
         rx.recv_timeout(Duration::from_secs(5)).unwrap_or(Err("Audio-Wiedergabe antwortet nicht".into()))
     }
@@ -176,15 +196,46 @@ impl SoundPlayer {
     }
 }
 
-fn start_sound(sink: &mut Option<rodio::MixerDeviceSink>, path: &Path, volume: f32) -> Result<rodio::Player, String> {
+fn open_default(sink: &mut Option<rodio::MixerDeviceSink>) -> Result<&rodio::MixerDeviceSink, String> {
     if sink.is_none() {
         let mut s = rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| format!("Kein Audio-Ausgabegerät: {e}"))?;
         s.log_on_drop(false);
         *sink = Some(s);
     }
+    Ok(sink.as_ref().expect("oben geöffnet"))
+}
+
+/// Ausgabegerät nach Namen öffnen (bleibt offen, solange derselbe Name gewünscht ist).
+fn open_named<'a>(sink: &'a mut Option<(String, rodio::MixerDeviceSink)>, name: &str) -> Result<&'a rodio::MixerDeviceSink, String> {
+    use rodio::cpal::traits::HostTrait;
+    if sink.as_ref().is_none_or(|(n, _)| n != name) {
+        let dev = rodio::cpal::default_host()
+            .output_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.to_string() == name)
+            .ok_or_else(|| format!("Gerät „{name}“ nicht gefunden"))?;
+        let mut s = rodio::DeviceSinkBuilder::from_device(dev)
+            .and_then(|b| b.open_stream())
+            .map_err(|e| format!("„{name}“: {e}"))?;
+        s.log_on_drop(false);
+        *sink = Some((name.to_string(), s));
+    }
+    Ok(&sink.as_ref().expect("oben geöffnet").1)
+}
+
+/// Namen aller Ausgabegeräte (für die Auswahl des Zweitgeräts).
+pub fn output_devices() -> Vec<String> {
+    use rodio::cpal::traits::HostTrait;
+    let mut v: Vec<String> = rodio::cpal::default_host().output_devices().map(|d| d.map(|d| d.to_string()).collect()).unwrap_or_default();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn start_sound(sink: &rodio::MixerDeviceSink, path: &Path, volume: f32) -> Result<rodio::Player, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("Sound-Datei fehlt: {e}"))?;
     let decoder = rodio::Decoder::try_from(file).map_err(|e| format!("Sound nicht lesbar: {e}"))?;
-    let player = rodio::Player::connect_new(sink.as_ref().expect("oben geöffnet").mixer());
+    let player = rodio::Player::connect_new(sink.mixer());
     player.set_volume(volume);
     player.append(decoder);
     Ok(player)
@@ -251,15 +302,15 @@ mod tests {
         wav.resize(wav.len() + samples as usize * 2, 0);
         std::fs::write(&p, wav).unwrap();
         let player = SoundPlayer::start();
-        assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(true));
+        assert_eq!(player.toggle("a", p.clone(), 1.0, None), Ok(true));
         assert_eq!(player.playing(), vec!["a".to_string()]);
-        assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(false)); // nochmal = stoppen
+        assert_eq!(player.toggle("a", p.clone(), 1.0, None), Ok(false)); // nochmal = stoppen
         assert!(player.playing().is_empty());
-        assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(true));
+        assert_eq!(player.toggle("a", p.clone(), 1.0, None), Ok(true));
         player.stop("a"); // gelöscht, während er läuft
         assert!(player.playing().is_empty());
         std::fs::write(d.join("kaputt.mp3"), b"kein mp3").unwrap();
-        assert!(player.toggle("b", d.join("kaputt.mp3"), 1.0).unwrap_err().contains("nicht lesbar"));
+        assert!(player.toggle("b", d.join("kaputt.mp3"), 1.0, None).unwrap_err().contains("nicht lesbar"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -299,11 +350,20 @@ mod tests {
         assert_eq!(Library::load(&p), Library::default()); // fehlt
         let mut lib = Library::default();
         lib.master = 0.5;
+        lib.mirror = Some("CABLE Input (VB-Audio Virtual Cable)".into());
         lib.sounds.push(Sound { id: "x".into(), name: "X".into(), file: "x.mp3".into(), volume: 0.3 });
         lib.save(&p).unwrap();
         assert_eq!(Library::load(&p), lib);
         std::fs::write(&p, b"{kaputt").unwrap();
         assert_eq!(Library::load(&p), Library::default());
+        std::fs::write(&p, br#"{"sounds":[],"master":1.0}"#).unwrap(); // alte Datei ohne Zweitgerät
+        assert_eq!(Library::load(&p).mirror, None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[ignore] // von Hand: Ausgabegeräte auflisten
+    fn lists_output_devices() {
+        eprintln!("{:?}", output_devices());
     }
 }

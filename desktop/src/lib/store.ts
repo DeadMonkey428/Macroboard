@@ -71,7 +71,7 @@ export interface AppState {
   /** Test-Modus (Protokoll v5): Board tippt nichts, App startet nichts */
   test_mode: boolean;
   /** Soundboard-Bibliothek */
-  sounds: { sounds: Sound[]; master: number };
+  sounds: { sounds: Sound[]; master: number; mirror?: string | null };
   /** Windows: Mikro/Lautsprecher stumm? (null = unbekannt) */
   audio: { mic: boolean | null; speaker: boolean | null };
   /** Status-Licht je Taste (liegt über allen Effekten) */

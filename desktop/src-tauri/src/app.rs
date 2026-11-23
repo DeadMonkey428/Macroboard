@@ -5,6 +5,7 @@ use crate::audio::AudioMonitor;
 use crate::status::{self, Audio};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
+use crate::backup;
 use crate::fwupdate;
 use crate::keymap::{self, Profile};
 use crate::macros;
@@ -250,6 +251,57 @@ impl Shared {
         Ok(())
     }
 
+    // --- Sicherung ---
+
+    /// Alles in eine Datei schreiben (Belegung, Aktionen, Profile, OLED, Sounds samt Audio).
+    pub fn export_backup(&self, path: &std::path::Path) -> Result<String, String> {
+        let b = {
+            let s = self.state.lock().unwrap();
+            let oled = self.oled.lock().unwrap().clone();
+            backup::collect(s.config.clone(), s.actions.clone(), s.profiles.clone(), oled, s.sounds.clone(), &self.sounds_dir)
+        };
+        let bytes = serde_json::to_vec(&b).map_err(|e| e.to_string())?;
+        actions::write_atomic(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(format!("Gesichert: {} Sounds, {} Profile ({} KB).", b.sounds.sounds.len(), b.profiles.len(), bytes.len() / 1024))
+    }
+
+    /// Sicherung einspielen – ersetzt alles; die Belegung geht wie eine Änderung ans Board (Autosave).
+    pub fn import_backup(self: &Arc<Self>, app: &AppHandle, path: &std::path::Path) -> Result<String, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let b = backup::parse(&bytes)?;
+        self.player.stop_all();
+        backup::write_sound_files(&b, &self.sounds_dir)?;
+        {
+            let mut s = self.state.lock().unwrap();
+            s.actions = b.actions.clone();
+            s.profiles = b.profiles.clone();
+            s.sounds = b.sounds.clone();
+            s.oled_custom = b.oled.custom_docs();
+            s.oled_live = b.oled.live_map();
+        }
+        *self.oled.lock().unwrap() = b.oled.clone();
+        let errors: Vec<String> = [
+            actions::save(&self.actions_path, &b.actions).err().map(|e| format!("Aktionen: {e}")),
+            keymap::save(&self.profiles_path, &b.profiles).err().map(|e| format!("Profile: {e}")),
+            b.sounds.save(&self.sounds_path).err().map(|e| format!("Sounds: {e}")),
+            b.oled.save(&self.oled_path).err().map(|e| format!("OLED: {e}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        *self.profile_sent.lock().unwrap() = None;
+        self.live_sent.lock().unwrap().clear();
+        match b.config {
+            Some(c) => self.set_config(app, c), // emittiert den Zustand und speichert aufs Board
+            None => self.emit_state(app),
+        }
+        self.sync_oled_bg(app);
+        if !errors.is_empty() {
+            return Err(format!("Teilweise eingespielt – nicht gespeichert: {}", errors.join("; ")));
+        }
+        Ok(format!("Eingespielt: {} Sounds, {} Profile.", b.sounds.sounds.len(), b.profiles.len()))
+    }
+
     // --- Profile (v8) ---
 
     /// Profil anlegen oder ersetzen (gleiche id).
@@ -331,14 +383,20 @@ impl Shared {
         self.edit_sounds(app, |lib| lib.master = volume.clamp(0.0, 1.0))
     }
 
+    /// Zweites Ausgabegerät für Sounds (virtuelles Mikro), None = nur Lautsprecher.
+    pub fn set_sound_mirror(&self, app: &AppHandle, device: Option<String>) -> Result<(), String> {
+        self.player.stop_all(); // laufende Sounds hängen noch am alten Gerät
+        self.edit_sounds(app, |lib| lib.mirror = device.filter(|d| !d.is_empty()))
+    }
+
     /// Sound abspielen bzw. stoppen, falls er läuft. Ok(true) = läuft jetzt.
     pub fn toggle_sound(&self, id: &str) -> Result<bool, String> {
-        let (path, volume) = {
+        let (path, volume, mirror) = {
             let s = self.state.lock().unwrap();
             let snd = s.sounds.get(id).ok_or("Sound nicht mehr in der Bibliothek")?;
-            (self.sounds_dir.join(&snd.file), snd.volume * s.sounds.master)
+            (self.sounds_dir.join(&snd.file), snd.volume * s.sounds.master, s.sounds.mirror.clone())
         };
-        self.player.toggle(id, path, volume)
+        self.player.toggle(id, path, volume, mirror)
     }
 
     pub fn stop_sounds(&self) {
