@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { appState, keyLayout, pressedAt, pressedKeys } from "$lib/store";
+  import { appState, keyLayout, pressedKeys, releasedAt } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace } from "$lib/labels";
   import { iconFor } from "$lib/icons";
@@ -24,7 +24,7 @@
       if (s?.config) {
         const now = Date.now();
         const t = s.time_ms_at ? boardTime(now, s.time_ms_at) : performance.now() / 1000;
-        const since = $pressedAt.map((p) => (p ? (now - p) / 1000 : 1000));
+        const since = $releasedAt.map((p) => (p ? (now - p) / 1000 : 1000));
         colors = frame(s.config.leds, t, $pressedKeys, since);
       }
       raf = requestAnimationFrame(tick);
@@ -74,7 +74,7 @@
       class:down={$pressedKeys[i]}
       class:drop={dropKey === i}
       style="--glow: rgb({c[0]} {c[1]} {c[2]}); --glow-alpha: {Math.max(brightness, 0.08)}"
-      onclick={() => (selected = i)}
+      onclick={() => { selected = i; releasedAt.update((p) => p.map((v, k) => (k === i ? Date.now() : v))); /* Druck-Effekt in der Vorschau zeigen */ }}
     >
       <span class="num">{i + 1}</span>
       {#if displays.has(i)}

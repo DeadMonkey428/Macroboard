@@ -56,8 +56,8 @@ export interface AppState {
 
 export const appState = writable<AppState | null>(null);
 export const pressedKeys = writable<boolean[]>(Array(9).fill(false));
-/** Date.now() des letzten Drucks je Taste (0 = nie) – für reaktive Effekte in der Vorschau */
-export const pressedAt = writable<number[]>(Array(9).fill(0));
+/** Date.now() des letzten Loslassens je Taste (0 = nie) – Druck-Effekte klingen ab da aus (Vorschau) */
+export const releasedAt = writable<number[]>(Array(9).fill(0));
 export const lastError = writable<string | null>(null);
 /** Taste, deren OLED-Editor gerade offen ist (null = zu) */
 export const oledEditor = writable<number | null>(null);
@@ -71,7 +71,7 @@ export async function init() {
   await listen<{ key: number; down: boolean }>("key", (e) => {
     const { key, down } = e.payload;
     pressedKeys.update((p) => p.map((v, i) => (i === key ? down : v)));
-    if (down) pressedAt.update((p) => p.map((v, i) => (i === key ? Date.now() : v)));
+    if (!down) releasedAt.update((p) => p.map((v, i) => (i === key ? Date.now() : v)));
     const s = get(appState);
     if (down && s?.test_mode && s.config) {
       const text = describeAction(s.config.keys[key], s.actions.keys[String(key)], get(keyLayout));

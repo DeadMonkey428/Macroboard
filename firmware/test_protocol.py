@@ -45,7 +45,8 @@ def test_default_values():
     assert [k.get("code") for k in c["keys"]] == [402, None, 233, 234, 226, 181, 182, 205, None]
     assert c["keys"][1] == {"type": "none"} and c["keys"][8] == {"type": "none"}
     assert c["leds"] == {"effect": "rainbow", "brightness": 77, "speed": 5,
-                         "colors": [[255, 255, 255]] * 9, "press_color": [255, 255, 255]}
+                         "colors": [[255, 255, 255]] * 9, "press_color": [255, 255, 255],
+                         "press_effect": "glow", "press_dur": 4}
 
 
 def test_combo_rules():
@@ -96,16 +97,36 @@ def test_leds_rules():
                 dict(colors=[[256, 0, 0]] + [[0, 0, 0]] * 8),
                 dict(colors=[[1, 2]] + [[0, 0, 0]] * 8),
                 dict(press_color=[1, 2]), dict(press_color=[True, 0, 0]),
-                dict(brightness=True)):
+                dict(brightness=True), dict(press_effect="blink"), dict(press_dur=0),
+                dict(press_dur=11), dict(press_dur=True), dict(effect="reactive", press_effect="fade")):
         raises(validate_leds, leds_with(**bad))
     raises(validate_leds, None)
     l = default_config()["leds"]
     del l["speed"]
     raises(validate_leds, l)
     assert validate_leds(leds_with(press_color=None))["press_color"] is None
-    for eff in ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
-                "twinkle", "reactive", "ripple"):
+    for eff in ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle"):
         assert validate_leds(leds_with(effect=eff))["effect"] == eff
+    for pe in ("glow", "fade", "ring", "cross", "flash", "off"):
+        assert validate_leds(leds_with(press_effect=pe))["press_effect"] == pe
+
+
+def old_leds(effect, pc):
+    """Config von Firmware ≤ 0.8 / alter App: ohne press_effect/press_dur."""
+    leds = default_config()["leds"]
+    del leds["press_effect"], leds["press_dur"]
+    leds.update(effect=effect, press_color=pc)
+    return leds
+
+
+def test_old_leds_are_migrated():
+    pick = lambda l: (l["effect"], l["press_effect"], l["press_color"], l["press_dur"])
+    assert pick(validate_leds(old_leds("rainbow", [1, 2, 3]))) == ("rainbow", "glow", [1, 2, 3], 4)
+    assert pick(validate_leds(old_leds("rainbow", None))) == ("rainbow", "off", [255, 255, 255], 4)
+    assert pick(validate_leds(old_leds("reactive", [1, 2, 3]))) == ("off", "fade", [1, 2, 3], 4)
+    assert pick(validate_leds(old_leds("reactive", None))) == ("off", "fade", [255, 255, 255], 4)
+    assert pick(validate_leds(old_leds("ripple", None))) == ("off", "ring", None, 4)
+    assert pick(validate_leds(old_leds("ripple", [0, 0, 9]))) == ("off", "ring", [0, 0, 9], 4)
 
 
 def test_merge_partial():
@@ -169,7 +190,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (5, "circuitpython-0.8")
+    assert (HELLO["proto"], HELLO["fw"]) == (6, "circuitpython-0.9")
 
 
 def test_test_mode_switches_and_is_reported_in_hello():
@@ -279,7 +300,7 @@ def icon_cmd(icons, msg):
 def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
-    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (5, [0, 8], [0, 1, 8], True)
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (6, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
     assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 

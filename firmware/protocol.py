@@ -1,10 +1,10 @@
-# MacroBoard Protokoll v4 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v6 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 5, "fw": "circuitpython-0.8", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 6, "fw": "circuitpython-0.9", "keys": 9}
 
 
 class Mode:
@@ -15,8 +15,9 @@ class Mode:
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
-EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
-           "twinkle", "reactive", "ripple")
+EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle")
+PRESS_EFFECTS = ("glow", "fade", "ring", "cross", "flash", "off")
+WHITE = [255, 255, 255]
 _MAGIC = b"MB\x01"
 
 
@@ -25,7 +26,7 @@ def default_config():
             for c in (402, 0, 233, 234, 226, 181, 182, 205, 0)]
     leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
             "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
-            "press_color": [255, 255, 255]}
+            "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4}
     return {"keys": keys, "leds": leds}
 
 
@@ -73,9 +74,26 @@ def _color(c, what):
     return [_int(v, 0, 255, what) for v in c]
 
 
+def _migrate(obj):
+    """Config ohne press_effect (Firmware ≤ 0.8, alte App): Druckfarbe und reaktive Grundeffekte umdeuten."""
+    obj = dict(obj)
+    pc = obj.get("press_color")
+    effect = obj.get("effect")
+    if effect == "reactive":
+        obj.update(effect="off", press_effect="fade", press_color=pc or WHITE)
+    elif effect == "ripple":
+        obj.update(effect="off", press_effect="ring")  # null bleibt Bunt (früher: Regenbogen-Ring)
+    else:
+        obj.update(press_effect="off" if pc is None else "glow", press_color=pc or WHITE)
+    obj.setdefault("press_dur", 4)
+    return obj
+
+
 def validate_leds(obj):
     if not isinstance(obj, dict):
         raise ValueError("leds muss ein Objekt sein")
+    if "press_effect" not in obj:
+        obj = _migrate(obj)
     if obj.get("effect") not in EFFECTS:
         raise ValueError("leds.effect unbekannt")
     colors = _list(obj.get("colors"), "leds.colors")
@@ -88,7 +106,15 @@ def validate_leds(obj):
             "brightness": _int(obj.get("brightness"), 0, 255, "leds.brightness"),
             "speed": _int(obj.get("speed"), 1, 10, "leds.speed"),
             "colors": [_color(c, "leds.colors") for c in colors],
-            "press_color": None if pc is None else _color(pc, "leds.press_color")}
+            "press_color": None if pc is None else _color(pc, "leds.press_color"),
+            "press_effect": _press_effect(obj.get("press_effect")),
+            "press_dur": _int(obj.get("press_dur"), 1, 10, "leds.press_dur")}
+
+
+def _press_effect(pe):
+    if pe not in PRESS_EFFECTS:
+        raise ValueError("leds.press_effect unbekannt")
+    return pe
 
 
 def merge_config(current, incoming):

@@ -6,7 +6,22 @@ export interface Leds {
   brightness: number;
   speed: number;
   colors: RGB[];
+  /** null = Bunt (bei press_effect) */
   press_color: RGB | null;
+  /** fehlt bei Firmware ≤ 0.8 → wie dort gelesen (migrateLeds) */
+  press_effect?: PressEffect;
+  press_dur?: number;
+}
+export type PressEffect = "glow" | "fade" | "ring" | "cross" | "flash" | "off";
+
+const WHITE: RGB = [255, 255, 255];
+/** Wie firmware/protocol.py _migrate: alte Config ohne press_effect umdeuten. */
+export function migrateLeds(l: Leds): Leds {
+  if (l.press_effect) return l;
+  const pc = l.press_color;
+  if (l.effect === "reactive") return { ...l, effect: "off", press_effect: "fade", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
+  if (l.effect === "ripple") return { ...l, effect: "off", press_effect: "ring", press_dur: l.press_dur ?? 4 };
+  return { ...l, press_effect: pc === null ? "off" : "glow", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
 }
 
 export const EFFECT_WRAP_MS = 192000;
@@ -38,8 +53,8 @@ const hash = (n: number) => (n * 1103515245 + 12345) % 2147483648; // exakt bis 
 const pymod = (a: number, b: number) => ((a % b) + b) % b; // Python-% für negative Zahlen
 
 export function frame(leds: Leds, t: number, pressed: boolean[], since: number[] = Array(9).fill(NEVER)): RGB[] {
+  leds = migrateLeds(leds);
   const { effect, speed, colors } = leds;
-  const pc = leds.press_color;
   const idx = Array.from({ length: 9 }, (_, i) => i);
   let px: RGB[];
   if (effect === "rainbow") {
@@ -77,32 +92,48 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
     const step = Math.trunc(pos);
     const glow = Math.sin((pos - step) * Math.PI);
     px = idx.map((i) => (hash(step * 9 + i) % 4 === 0 ? scale(colors[i], glow) : BLACK));
-  } else if (effect === "reactive") {
-    const flash = pc ?? [255, 255, 255];
-    const dur = 7.5 / speed;
-    px = idx.map((i) => mix(scale(colors[i], 0.08), flash, pressed[i] ? 1 : Math.max(0, 1 - since[i] / dur)));
-  } else if (effect === "ripple") {
-    px = colors.map((c) => scale(c, 0.08));
-    for (let j = 0; j < 9; j++) {
-      const age = since[j];
-      if (age >= 2) continue;
-      const radius = age * speed * 1.2;
-      const fade = 1 - age / 2;
-      const ring = pc ?? wheel((j * 28 + Math.trunc(t * 40)) & 255);
-      for (let i = 0; i < 9; i++) {
-        const d = Math.sqrt(((i % 3) - (j % 3)) ** 2 + (Math.floor(i / 3) - Math.floor(j / 3)) ** 2);
-        const f = Math.max(0, 1 - Math.abs(d - radius) / 0.8) * fade;
-        if (f > 0) {
-          const lit = scale(ring, f);
-          px[i] = [Math.max(px[i][0], lit[0]), Math.max(px[i][1], lit[1]), Math.max(px[i][2], lit[2])];
-        }
-      }
-    }
   } else {
     px = idx.map(() => BLACK);
   }
-  if (pc !== null) px = px.map((p, i) => (pressed[i] ? [pc[0], pc[1], pc[2]] : p));
-  return px;
+  return press(leds, px, t, pressed, since);
+}
+
+const pcolor = (pc: RGB | null, j: number, t: number): RGB =>
+  pc ? [pc[0], pc[1], pc[2]] : wheel((j * 28 + Math.trunc(t * 40)) & 255);
+
+/** Tastendruck-Effekt über dem Grundbild – wie firmware/leds.py press(). */
+function press(leds: Leds, px: RGB[], t: number, pressed: boolean[], since: number[]): RGB[] {
+  const pe = leds.press_effect;
+  const pc = leds.press_color;
+  const dur = (leds.press_dur ?? 4) * 0.25;
+  const f = pressed.map((p, j) => (p ? 1 : Math.max(0, 1 - since[j] / dur)));
+  if (pe === "glow") return px.map((p, i) => (pressed[i] ? pcolor(pc, i, t) : p));
+  if (pe === "fade") return px.map((p, i) => (f[i] > 0 ? mix(p, pcolor(pc, i, t), f[i]) : p));
+  if (pe === "flash") {
+    let j = 0;
+    for (let k = 1; k < 9; k++) if (f[k] > f[j]) j = k; // wie Pythons max(): erste stärkste Taste
+    if (f[j] <= 0) return px;
+    const c = pcolor(pc, j, t);
+    return px.map((p) => mix(p, c, f[j]));
+  }
+  if (pe !== "cross" && pe !== "ring") return px;
+  const out = [...px];
+  for (let j = 0; j < 9; j++) {
+    if (f[j] <= 0) continue;
+    const c = pcolor(pc, j, t);
+    for (let i = 0; i < 9; i++) {
+      const dx = (i % 3) - (j % 3), dy = Math.floor(i / 3) - Math.floor(j / 3);
+      let g: number;
+      if (pe === "cross") {
+        const d = Math.abs(dx) + Math.abs(dy);
+        g = d > 1 ? 0 : f[j] * (d === 0 ? 1 : 0.6);
+      } else {
+        g = Math.max(0, 1 - Math.abs(Math.sqrt(dx * dx + dy * dy) - (1 - f[j]) * 3) / 0.8) * f[j];
+      }
+      if (g > 0) out[i] = mix(out[i], c, g);
+    }
+  }
+  return out;
 }
 
 /** Sekunden der Board-Effekt-Uhr; timeAt = [Board-time_ms, Unix-ms beim Empfang]. */

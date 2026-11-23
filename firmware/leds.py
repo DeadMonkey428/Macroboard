@@ -39,7 +39,6 @@ def frame(leds, t, pressed, since=None):
     effect = leds["effect"]
     speed = leds["speed"]
     colors = leds["colors"]
-    pc = leds["press_color"]
     if since is None:
         since = [NEVER] * 9
     if effect == "rainbow":
@@ -76,28 +75,47 @@ def frame(leds, t, pressed, since=None):
         step = int(pos)
         glow = math.sin((pos - step) * math.pi)
         px = [_scale(colors[i], glow) if _hash(step * 9 + i) % 4 == 0 else (0, 0, 0) for i in range(9)]
-    elif effect == "reactive":
-        flash = pc if pc is not None else (255, 255, 255)
-        dur = 7.5 / speed
-        px = [_mix(_scale(colors[i], 0.08), flash, 1.0 if pressed[i] else max(0.0, 1 - since[i] / dur))
-              for i in range(9)]
-    elif effect == "ripple":
-        px = [_scale(c, 0.08) for c in colors]
-        for j in range(9):
-            age = since[j]
-            if age >= 2.0:
-                continue
-            radius = age * speed * 1.2
-            fade = 1 - age / 2.0
-            ring_color = pc if pc is not None else wheel((j * 28 + int(t * 40)) & 255)
-            for i in range(9):
-                d = math.sqrt((i % 3 - j % 3) ** 2 + (i // 3 - j // 3) ** 2)
-                f = max(0.0, 1 - abs(d - radius) / 0.8) * fade
-                if f > 0:
-                    lit = _scale(ring_color, f)
-                    px[i] = (max(px[i][0], lit[0]), max(px[i][1], lit[1]), max(px[i][2], lit[2]))
     else:
         px = [(0, 0, 0)] * 9
-    if pc is not None:
-        px = [tuple(pc) if pressed[i] else px[i] for i in range(9)]
-    return px
+    return press(leds, px, t, pressed, since)
+
+
+def _pcolor(pc, j, t):
+    # null = Bunt: Farbrad, wechselt mit der Zeit und je Taste (40·192 = 30·256 → kein Sprung am Uhr-Ende)
+    return tuple(pc) if pc is not None else wheel((j * 28 + int(t * 40)) & 255)
+
+
+def press(leds, px, t, pressed, since):
+    """Tastendruck-Effekt über dem Grundbild: gedrückt voll, ab dem Loslassen (since) in press_dur·0,25 s aus."""
+    pe = leds["press_effect"]
+    pc = leds["press_color"]
+    dur = leds["press_dur"] * 0.25
+    f = [1.0 if pressed[j] else max(0.0, 1 - since[j] / dur) for j in range(9)]
+    if pe == "glow":
+        return [_pcolor(pc, i, t) if pressed[i] else px[i] for i in range(9)]
+    if pe == "fade":
+        return [_mix(px[i], _pcolor(pc, i, t), f[i]) if f[i] > 0 else px[i] for i in range(9)]
+    if pe == "flash":
+        j = max(range(9), key=lambda k: f[k])  # stärkste Taste bestimmt Farbe und Stärke
+        if f[j] <= 0:
+            return px
+        c = _pcolor(pc, j, t)
+        return [_mix(p, c, f[j]) for p in px]
+    if pe not in ("cross", "ring"):  # off
+        return px
+    out = list(px)
+    for j in range(9):
+        if f[j] <= 0:
+            continue
+        c = _pcolor(pc, j, t)
+        for i in range(9):
+            dx, dy = i % 3 - j % 3, i // 3 - j // 3
+            if pe == "cross":
+                d = abs(dx) + abs(dy)
+                g = 0.0 if d > 1 else f[j] * (1.0 if d == 0 else 0.6)
+            else:
+                # Ring läuft in einer Dauer 3 Felder weit (über das ganze Board) und verblasst dabei
+                g = max(0.0, 1 - abs(math.sqrt(dx * dx + dy * dy) - (1 - f[j]) * 3) / 0.8) * f[j]
+            if g > 0:
+                out[i] = _mix(out[i], c, g)
+    return out

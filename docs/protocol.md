@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v4
+# MacroBoard Protokoll v6
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":4,"fw":"circuitpython-0.5","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":6,"fw":"circuitpython-0.9","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -33,7 +33,9 @@ Fehler: `{"ok":false,"error":"<Text>"}`. Unbekannter Befehl, ungültiges JSON, z
   "brightness": 77,
   "speed": 5,
   "colors": [[255,0,0], [0,255,0], ...genau 9],
-  "press_color": [255,255,255]
+  "press_color": [255,255,255],
+  "press_effect": "glow",
+  "press_dur": 4
  }
 }
 ```
@@ -41,7 +43,12 @@ Fehler: `{"ok":false,"error":"<Text>"}`. Unbekannter Befehl, ungültiges JSON, z
 Regeln:
 - `leds.effect`: `"off"` | `"static"` (jede Taste in ihrer Farbe aus `colors`) | `"rainbow"` (wie heute) | `"breathe"` (Farben aus `colors`, Helligkeit pulsiert).
 - `leds.brightness`: 0–255 (Gesamthelligkeit). `leds.speed`: 1–10 (für rainbow/breathe; 5 ≈ heutiges Tempo).
-- `leds.colors`: genau 9 Einträge `[r,g,b]`, je 0–255. `leds.press_color`: `[r,g,b]` oder `null` (= beim Drücken nichts ändern).
+- `leds.colors`: genau 9 Einträge `[r,g,b]`, je 0–255.
+- Tastendruck-Effekt (v6, Firmware 0.9) – liegt über dem Grundeffekt:
+  - `leds.press_effect`: `"glow"` (leuchtet, solange gedrückt) | `"fade"` (Nachglühen) | `"ring"` (Lichtring über das Board) | `"cross"` (Taste + direkte Nachbarn) | `"flash"` (ganzes Board) | `"off"`.
+  - `leds.press_color`: `[r,g,b]` oder `null` (= Bunt: Farbrad, wechselt mit Zeit und Taste).
+  - `leds.press_dur`: 1–10, Ausklingzeit = Wert × 0,25 s **ab dem Loslassen**; solange gedrückt, voll an.
+  - Fehlt `press_effect` (Config von Firmware ≤ 0.8, alte App), deutet die Firmware um: `press_color` null → `off`, sonst `glow`; die alten Grundeffekte `"reactive"` → Grundeffekt `off` + `fade`, `"ripple"` → `off` + `ring`. Mit `press_effect` sind `reactive`/`ripple` ein Fehler.
 - `leds` fehlt in `set_config` → LED-Einstellungen bleiben unverändert. Fehlt `keys` → Belegung bleibt unverändert. So kann die App LED-Vorschau senden, ohne die Belegung mitzuschicken.
 - `combo.codes`: 1–8 Einträge, jeder 4–231 (0x04–0xE7), ohne Doppelte. Höchstens 6 davon außerhalb 224–231 (Modifier).
 - `consumer.code`: 1–1023.

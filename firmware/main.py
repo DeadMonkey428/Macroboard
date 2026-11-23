@@ -1,4 +1,4 @@
-# MacroBoard Firmware (CircuitPython) – Protokoll v4, siehe docs/protocol.md
+# MacroBoard Firmware (CircuitPython) – Protokoll v6, siehe docs/protocol.md
 import time
 import board
 import busio
@@ -312,12 +312,12 @@ def reload_after_reply():
 
 pressed = [False] * 9
 changed_at = [0] * 9
-pressed_at = [None] * 9  # clock_ms des letzten Drucks, für reaktive Effekte
+released_at = [None] * 9  # clock_ms des letzten Loslassens: Druck-Effekte klingen ab da aus
 last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v5).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v6).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms, signal
@@ -337,8 +337,8 @@ def tick():
             continue
         pressed[i] = state
         changed_at[i] = now
-        if state:
-            pressed_at[i] = clock_ms
+        if not state:
+            released_at[i] = clock_ms
         if data_port is not None and data_port.connected:  # nur wenn die PC-App zuhört (DTR)
             data_port.write(protocol.key_event(i, state))
         # Engine läuft auch im Test-Modus (Zustand bleibt stimmig), nur der PC bekommt nichts
@@ -381,7 +381,7 @@ def tick():
             f = 0.2 + 0.8 * (1 - abs((clock_ms % 2000) - 1000) / 1000)
             pixels.fill((int(255 * f), int(160 * f), 0))
         else:
-            since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in pressed_at]
+            since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in released_at]
             pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
         pixels.show()
 

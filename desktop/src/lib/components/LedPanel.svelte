@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appState, updateConfig } from "$lib/store";
-  import type { RGB } from "$lib/leds";
+  import { migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
 
   // [Schlüssel, Name, nutzt Tempo, nutzt Tastenfarben]
   const EFFECTS = [
@@ -11,14 +11,21 @@
     ["comet", "☄ Komet", true, false],
     ["twinkle", "✨ Funkeln", true, true],
     ["breathe", "💨 Atmen", true, true],
-    ["reactive", "⚡ Nachglühen", true, true],
-    ["ripple", "💧 Ripple", true, true],
     ["static", "▣ Statisch", false, true],
     ["off", "○ Aus", false, false],
   ] as const;
   const current = $derived(EFFECTS.find((e) => e[0] === $appState?.config?.leds.effect));
 
-  const leds = $derived($appState?.config?.leds);
+  // [Schlüssel, Name, nutzt Dauer]
+  const PRESS: [PressEffect, string, boolean][] = [
+    ["glow", "✨ Leuchten", false], ["fade", "🔥 Nachglühen", true], ["ring", "💧 Ring", true],
+    ["cross", "✚ Kreuz", true], ["flash", "⚡ Blitz", true], ["off", "○ Aus", false],
+  ];
+  // Alte Firmware liefert kein press_effect → so lesen, wie Firmware 0.9 es umdeuten würde
+  const leds = $derived($appState?.config?.leds ? migrateLeds($appState.config.leds) : undefined);
+  const press = $derived(PRESS.find((p) => p[0] === leds?.press_effect));
+  const tooOld = $derived(($appState?.proto ?? 6) < 6);
+  const setLeds = (change: Partial<Leds>) => updateConfig((c) => (c.leds = { ...migrateLeds(c.leds), ...change }));
   const hex = (c: RGB | number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
   const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
 
@@ -29,12 +36,9 @@
     <h3>Beleuchtung</h3>
     <div class="seg">
       {#each EFFECTS as [k, name]}
-        <button class:active={leds.effect === k} onclick={() => updateConfig((c) => (c.leds.effect = k))}>{name}</button>
+        <button class:active={leds.effect === k} onclick={() => setLeds({ effect: k })}>{name}</button>
       {/each}
     </div>
-    {#if leds.effect === "reactive" || leds.effect === "ripple"}
-      <p class="hint">Reagiert auf Tastendrücke – Farbe unten bei „Beim Drücken“.</p>
-    {/if}
     <label>Helligkeit
       <input type="range" min="0" max="255" value={leds.brightness}
         oninput={(e) => updateConfig((c) => (c.leds.brightness = +e.currentTarget.value))} />
@@ -49,16 +53,30 @@
           oninput={(e) => updateConfig((c) => (c.leds.colors[i] = rgb(e.currentTarget.value)))} />
       {/each}
     </div>
-    <div class="row">
-      <span>Beim Drücken</span>
+    <h4>Beim Drücken</h4>
+    <div class="seg">
+      {#each PRESS as [k, name]}
+        <button class:active={leds.press_effect === k} onclick={() => setLeds({ press_effect: k })}>{name}</button>
+      {/each}
+    </div>
+    <div class="row" class:off={leds.press_effect === "off"}>
+      <span>Farbe</span>
       <input type="color" disabled={leds.press_color === null} value={hex(leds.press_color ?? [255, 255, 255])}
-        oninput={(e) => updateConfig((c) => (c.leds.press_color = rgb(e.currentTarget.value)))} />
+        oninput={(e) => setLeds({ press_color: rgb(e.currentTarget.value) })} />
       <label class="check">
         <input type="checkbox" checked={leds.press_color === null}
-          onchange={(e) => updateConfig((c) => (c.leds.press_color = e.currentTarget.checked ? null : [255, 255, 255]))} />
-        keine
+          onchange={(e) => setLeds({ press_color: e.currentTarget.checked ? null : [255, 255, 255] })} />
+        🌈 Bunt
       </label>
     </div>
+    <label class:off={!press?.[2]}>Dauer
+      <input type="range" min="1" max="10" value={leds.press_dur ?? 4}
+        oninput={(e) => setLeds({ press_dur: +e.currentTarget.value })} />
+    </label>
+    {#if tooOld}
+      <p class="hint warn">Die Board-Firmware ist zu alt: Druck-Effekte brauchen Firmware 0.9 – unter ⚙ Einstellungen aktualisieren.</p>
+    {/if}
+    <p class="hint">Klick auf eine Taste der Vorschau zeigt den Effekt.</p>
   </section>
 {/if}
 
@@ -73,4 +91,7 @@
   .row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
   .check { flex-direction: row; align-items: center; gap: 6px; }
   .off { opacity: 0.4; }
+  h4 { margin: 4px 0 0; font-size: 13px; }
+  .hint { margin: 0; }
+  .warn { color: var(--warn); }
 </style>

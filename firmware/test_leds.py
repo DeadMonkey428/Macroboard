@@ -10,9 +10,9 @@ COLORS = [[i * 20, 255 - i * 20, i] for i in range(9)]
 UP = [False] * 9
 
 
-def cfg(effect, speed=5, press_color=None):
-    return {"effect": effect, "brightness": 77, "speed": speed,
-            "colors": COLORS, "press_color": press_color}
+def cfg(effect, speed=5, press_color=None, press_effect="off", press_dur=4):
+    return {"effect": effect, "brightness": 77, "speed": speed, "colors": COLORS,
+            "press_color": press_color, "press_effect": press_effect, "press_dur": press_dur}
 
 
 def valid(px):
@@ -26,15 +26,16 @@ def test_off_and_static():
     assert frame(cfg("static"), 1.0, UP) == [tuple(c) for c in COLORS]
 
 
-def test_press_color_wins():
+def test_glow_press_color_wins():
     pressed = [False] * 9
     pressed[4] = True
     for eff in ("off", "static", "rainbow", "breathe"):
-        px = frame(cfg(eff, press_color=[1, 2, 3]), 0.3, pressed)
+        px = frame(cfg(eff, press_color=[1, 2, 3], press_effect="glow"), 0.3, pressed)
         assert px[4] == (1, 2, 3), eff
         valid(px)
-    px = frame(cfg("static", press_color=None), 0.3, pressed)
-    assert px[4] == tuple(COLORS[4])
+    bunt = frame(cfg("static", press_effect="glow"), 0.3, pressed)[4]   # null = Bunt: Farbrad
+    assert bunt != tuple(COLORS[4]) and bunt in [wheel(p) for p in range(256)]
+    assert frame(cfg("static", press_color=[1, 2, 3], press_effect="off"), 0.3, pressed)[4] == tuple(COLORS[4])
 
 
 def test_rainbow():
@@ -60,7 +61,8 @@ def test_wheel():
         assert all(0 <= v <= 255 for v in p)
 
 
-NEW = ("wave", "spectrum", "comet", "plasma", "twinkle", "reactive", "ripple")
+NEW = ("wave", "spectrum", "comet", "plasma", "twinkle")
+PRESS = ("glow", "fade", "ring", "cross", "flash", "off")
 NEVER = [1000.0] * 9
 
 
@@ -71,6 +73,68 @@ def test_new_effects_valid_and_deterministic():
                 a = frame(cfg(eff, speed=speed), t, UP, NEVER)
                 valid(a)
                 assert a == frame(cfg(eff, speed=speed), t, UP, NEVER), eff  # gleiche Eingabe, gleiches Bild
+
+
+def test_press_effects_valid_over_every_base():
+    since = [0.0, 0.3, 0.75, 1.2, 1000.0, 0.05, 1.9, 1000.0, 0.5]
+    pressed = [i % 4 == 0 for i in range(9)]
+    for pe in PRESS:
+        for eff in ("off", "static", "rainbow"):
+            for pc in (None, [10, 200, 30]):
+                for dur in (1, 4, 10):
+                    valid(frame(cfg(eff, press_color=pc, press_effect=pe, press_dur=dur), 2.4, pressed, since))
+
+
+def held(i):
+    p = [False] * 9
+    p[i] = True
+    return p
+
+
+def test_fade_full_while_held_then_fades_after_release():
+    c = cfg("static", press_color=[10, 200, 30], press_effect="fade")   # Dauer 4 → 1 s
+    base = frame(c, 1.0, UP, NEVER)
+    since = list(NEVER)
+    assert frame(c, 1.0, held(2), since)[2] == (10, 200, 30)
+    since[2] = 0.0
+    assert frame(c, 1.0, UP, since)[2] == (10, 200, 30)               # eben losgelassen
+    since[2] = 0.5
+    assert base[2] != frame(c, 1.0, UP, since)[2] != (10, 200, 30)    # halb verklungen
+    since[2] = 1.0
+    assert frame(c, 1.0, UP, since) == base                           # ganz verklungen
+    since[2] = 0.5
+    assert frame(cfg("static", press_color=[10, 200, 30], press_effect="fade", press_dur=10), 1.0, UP, since)[2]         != frame(c, 1.0, UP, since)[2]                                # Dauer wirkt
+
+
+def test_ring_travels_outward():
+    c = cfg("off", press_color=[0, 0, 255], press_effect="ring")
+    since = list(NEVER)
+    since[4] = 0.0                                                    # Mitte losgelassen
+    near = frame(c, 0.0, UP, since)
+    since[4] = 1.0 / 3                                                # Radius 1 erreicht (3 Felder je Dauer)
+    ring = frame(c, 0.0, UP, since)
+    assert near[4][2] > near[1][2]
+    assert ring[1][2] > ring[4][2] and ring[1][2] > ring[0][2]
+    since[4] = 1.0
+    assert frame(c, 0.0, UP, since) == frame(c, 0.0, UP, NEVER)       # vorbei
+
+
+def test_cross_lights_key_and_direct_neighbours():
+    px = frame(cfg("off", press_color=[0, 0, 200], press_effect="cross"), 0.0, held(4), NEVER)
+    assert px[4] == (0, 0, 200)
+    assert all(0 < px[i][2] < 200 for i in (1, 3, 5, 7))
+    assert all(px[i] == (0, 0, 0) for i in (0, 2, 6, 8))
+
+
+def test_flash_lights_whole_board():
+    c = cfg("off", press_color=[0, 0, 200], press_effect="flash")
+    assert frame(c, 0.0, held(0), NEVER) == [(0, 0, 200)] * 9
+    since = list(NEVER)
+    since[7] = 0.5
+    mid = frame(c, 0.0, UP, since)
+    assert len(set(mid)) == 1 and 0 < mid[0][2] < 200
+    since[7] = 1.0
+    assert frame(c, 0.0, UP, since) == [(0, 0, 0)] * 9
 
 
 def test_spectrum_all_keys_same_and_changes():
@@ -106,33 +170,6 @@ def test_twinkle_mostly_dark_uses_key_colors():
     assert 0 < lit < 40 * 9 / 2
 
 
-def test_reactive_flashes_and_fades():
-    c = cfg("reactive", press_color=[10, 200, 30])
-    since = list(NEVER)
-    base = frame(c, 1.0, UP, since)
-    assert all(sum(p) < sum(col) for p, col in zip(base, COLORS) if sum(col))  # Grundlicht gedimmt
-    since[2] = 0.0
-    assert frame(c, 1.0, UP, since)[2] == (10, 200, 30)         # frisch gedrückt: volle Drückfarbe
-    since[2] = 0.75                                           # halbe Nachglühzeit bei Tempo 5 (1.5 s)
-    mid = frame(c, 1.0, UP, since)[2]
-    assert base[2] != mid != (10, 200, 30)
-    since[2] = 1.5
-    assert frame(c, 1.0, UP, since)[2] == base[2]              # ganz verglüht
-
-
-def test_ripple_ring_travels_outward():
-    c = cfg("ripple", press_color=[0, 0, 255])
-    since = list(NEVER)
-    since[4] = 0.0                                             # Mitte gedrückt
-    near = frame(c, 0.0, UP, since)
-    since[4] = 1.0 / (5 * 1.2)                                 # Ring hat Radius 1 erreicht
-    ring = frame(c, 0.0, UP, since)
-    assert near[4][2] > near[1][2]                             # erst in der Mitte hell
-    assert ring[1][2] > ring[4][2] and ring[1][2] > ring[0][2] # dann an den direkten Nachbarn
-    since[4] = 5.0
-    assert frame(c, 0.0, UP, since) == frame(c, 0.0, UP, NEVER)  # Ring vorbei
-
-
 def test_effects_repeat_exactly_after_192s():
     # Die Effekt-Uhr läuft bei 192 s im Kreis. Kein Sprung dort ⇔ jeder Effekt ist 192-s-periodisch.
     # (Funkeln ist bewusst zufällig je Schritt und daher ausgenommen.)
@@ -146,7 +183,8 @@ def test_effects_repeat_exactly_after_192s():
 
 
 def test_since_is_optional():
-    assert frame(cfg("reactive"), 1.0, UP) == frame(cfg("reactive"), 1.0, UP, NEVER)
+    c = cfg("static", press_effect="fade")
+    assert frame(c, 1.0, UP) == frame(c, 1.0, UP, NEVER)
 
 
 if __name__ == "__main__":

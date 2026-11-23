@@ -12,18 +12,27 @@ from leds import frame  # noqa: E402
 
 COLORS = [[i * 28, 255 - i * 25, (i * 97) % 256] for i in range(9)]
 PRESSED = [i % 3 == 0 for i in range(9)]
-EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma",
-           "twinkle", "reactive", "ripple")
+EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle")
+PRESS = ("glow", "fade", "ring", "cross", "flash", "off")
 NEVER = [1000.0] * 9
-RECENT = [0.0, 0.3, 0.75, 1.2, 1000.0, 0.05, 1.9, 1000.0, 0.5]  # s seit letztem Druck
+RECENT = [0.0, 0.3, 0.75, 1.2, 1000.0, 0.05, 1.9, 1000.0, 0.5]  # s seit letztem Loslassen
+
+
+def case(effect, speed, t, pressed, pc, since, pe, dur):
+    leds = {"effect": effect, "brightness": 77, "speed": speed, "colors": COLORS, "press_color": pc,
+            "press_effect": pe, "press_dur": dur}
+    return {"leds": leds, "t": t, "pressed": pressed, "since": since,
+            "out": [list(p) for p in frame(leds, t, pressed, since)]}
+
 
 cases = []
-for effect, speed, t, pressed, pc, since in itertools.product(
-        EFFECTS, (1, 5, 10), (0, 0.37, 2.4, 191.9),
-        (PRESSED, [False] * 9), ([255, 46, 136], None), (NEVER, RECENT)):
-    leds = {"effect": effect, "brightness": 77, "speed": speed, "colors": COLORS, "press_color": pc}
-    cases.append({"leds": leds, "t": t, "pressed": pressed, "since": since,
-                  "out": [list(p) for p in frame(leds, t, pressed, since)]})
+for effect, speed, t, pressed, pc in itertools.product(
+        EFFECTS, (1, 5, 10), (0, 0.37, 2.4, 191.9), (PRESSED, [False] * 9), ([255, 46, 136], None)):
+    cases.append(case(effect, speed, t, pressed, pc, NEVER, "glow", 4))
+for pe, effect, t, pressed, pc, since, dur in itertools.product(
+        PRESS, ("off", "static", "rainbow"), (0, 2.4), (PRESSED, [False] * 9), ([255, 46, 136], None),
+        (NEVER, RECENT), (1, 4, 10)):
+    cases.append(case(effect, 5, t, pressed, pc, since, pe, dur))
 
 with open(os.path.join(ROOT, "desktop", "src", "lib", "led_vectors.json"), "w", newline="\n") as f:
     json.dump(cases, f, separators=(",", ":"))
