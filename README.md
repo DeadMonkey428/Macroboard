@@ -7,7 +7,7 @@ Makro-Tastatur mit 9 Tasten, 9 RGB-LEDs und optionalen OLEDs auf Basis eines Ras
 | `firmware/` | CircuitPython-Firmware (Board) |
 | `desktop/` | Desktop-App zum Einstellen (Tauri), siehe `desktop/README.md` |
 | `tools/` | `check_protocol.py` (prüft eine Firmware gegen das Protokoll), Testvektor-Generator |
-| `docs/protocol.md` | Protokoll zwischen App und Board (v6) |
+| `docs/protocol.md` | Protokoll zwischen App und Board (v7) |
 | `pcb/` | Platinen-Renderings |
 
 ## Firmware aufspielen

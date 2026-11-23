@@ -1,17 +1,19 @@
-# MacroBoard Protokoll v6 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v7 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 6, "fw": "circuitpython-0.9", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 7, "fw": "circuitpython-0.10", "keys": 9}
 
 
 class Mode:
-    """Betriebsart nur im RAM (nie gespeichert): test = Tastendrücke nicht an den PC senden."""
+    """Betriebsart nur im RAM (nie gespeichert): test = Tastendrücke nicht an den PC senden,
+    status = Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über allen Effekten."""
 
     def __init__(self):
         self.test = False
+        self.status = [None] * KEY_COUNT
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -265,6 +267,15 @@ def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
             return error_response("on muss true/false sein"), None, False
         mode.test = on
         return _resp({"ok": True, "test_mode": on}), None, False
+    if cmd == "set_status":
+        try:
+            colors = _list(msg.get("colors"), "colors")
+            if len(colors) != KEY_COUNT or mode is None:
+                raise ValueError("colors muss genau %d Einträge haben" % KEY_COUNT)
+            mode.status = [None if c is None else _color(c, "colors") for c in colors]
+        except ValueError as e:
+            return error_response(str(e)), None, False
+        return _resp({"ok": True}), None, False
     if cmd in ("set_icon", "clear_icon"):
         try:
             if cmd == "set_icon":

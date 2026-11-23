@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v6
+# MacroBoard Protokoll v7
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":6,"fw":"circuitpython-0.9","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":7,"fw":"circuitpython-0.10","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -99,3 +99,7 @@ Regeln:
 - Nur im RAM: nach jedem Neustart aus, und das Board schaltet ihn selbst ab, sobald der Datenkanal am PC geschlossen wird (DTR weg) – es bleibt nie unbemerkt „stumm“.
 - `hello` meldet `test_mode`. Die App startet im Test-Modus keine Programme und listet stattdessen, was passiert wäre.
 - `on` kein Wahrheitswert → Fehler.
+
+## Status-Licht (v7)
+
+`{"cmd":"set_status","colors":[null, [255,0,0], …genau 9]}` → `{"ok":true}`. Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über Grund- und Druck-Effekt; `null` = kein Status. Nur im RAM: Neustart oder Trennen der App (DTR weg) löscht sie, die App schickt sie nach jedem Verbinden neu.

@@ -1,4 +1,4 @@
-# MacroBoard Firmware (CircuitPython) – Protokoll v6, siehe docs/protocol.md
+# MacroBoard Firmware (CircuitPython) – Protokoll v7, siehe docs/protocol.md
 import time
 import board
 import busio
@@ -317,7 +317,7 @@ last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v6).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v7).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms, signal
@@ -327,9 +327,10 @@ def tick():
 
     if data_port is not None:
         poll_serial()
-        if mode.test and not data_port.connected:
+        if not data_port.connected and (mode.test or any(mode.status)):
             mode.test = False  # App weg → nie ein unbemerkt „stummes“ Board
-            print("Test-Modus aus (Datenkanal geschlossen)")
+            mode.status = [None] * 9  # … und kein veraltetes Status-Licht
+            print("Test-Modus und Status aus (Datenkanal geschlossen)")
 
     for i, btn in enumerate(buttons):
         state = not btn.value
@@ -382,7 +383,8 @@ def tick():
             pixels.fill((int(255 * f), int(160 * f), 0))
         else:
             since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in released_at]
-            pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
+            px = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
+            pixels[:] = [px[i] if c is None else tuple(c) for i, c in enumerate(mode.status)]  # Status vom PC gewinnt
         pixels.show()
 
 
