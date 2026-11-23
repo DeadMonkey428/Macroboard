@@ -41,7 +41,10 @@ pub enum BoardError {
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
+    /// rohe Taste runter/hoch (Vorschau; bis v7 auch Auslöser für PC-Aktionen)
     Key { key: u8, down: bool },
+    /// v8: aufgelöste Geste – Slot-ID (`3`, `L3.hold`) und Typ des ausgelösten Eintrags
+    Fire { id: String, kind: String },
 }
 
 pub struct Request {
@@ -160,6 +163,9 @@ fn dispatch(line: &[u8], on_event: &mut dyn FnMut(Event)) -> Option<Value> {
             (v["event"].as_str(), key, v["down"].as_bool())
         {
             on_event(Event::Key { key, down });
+        }
+        if let (Some("fire"), Some(id), Some(kind)) = (v["event"].as_str(), v["id"].as_str(), v["type"].as_str()) {
+            on_event(Event::Fire { id: id.into(), kind: kind.into() });
         }
         return None;
     }
@@ -459,6 +465,15 @@ mod tests {
         );
         assert_eq!(replies, vec![Ok(json!({"ok":true,"config":{}}))]);
         assert_eq!(link.written, vec!["{\"cmd\":\"get_config\"}\n"]);
+    }
+
+    #[test]
+    fn fire_events_are_forwarded_and_never_taken_as_reply() {
+        let fire = r#"{"event":"fire","id":"L3.hold","type":"host"}"#;
+        let mut link = fake(&[], &[&[fire, r#"{"event":"fire","id":5}"#, r#"{"ok":true}"#]]);
+        let (_, events, replies) = run_serve(&mut link, &[json!({"cmd":"hello"})]);
+        assert_eq!(events, vec![Event::Fire { id: "L3.hold".into(), kind: "host".into() }]);
+        assert_eq!(replies, vec![Ok(json!({"ok":true}))]);
     }
 
     #[test]

@@ -6,6 +6,8 @@ use crate::status::{self, Audio};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
 use crate::fwupdate;
+use crate::keymap::{self, Profile};
+use crate::macros;
 use crate::oled::{face_of, OledCache, SyncGate};
 use crate::sounds::{self, Library, SoundPlayer};
 use serde::Serialize;
@@ -50,6 +52,22 @@ pub struct State {
     pub audio: Audio,
     /// Status-Licht je Taste (Protokoll v7), auch für die Vorschau
     pub status_leds: Vec<Option<[u8; 3]>>,
+    /// Programm-Profile (v8); aktiv = id des gerade geltenden, None = Standard-Belegung
+    pub profiles: Vec<Profile>,
+    pub active_profile: Option<String>,
+    /// zuletzt aktives fremdes Programm (exe) – „Programm hinzufügen“ in der Oberfläche
+    pub last_exe: Option<String>,
+}
+
+impl State {
+    /// Belegung und Aktionen, die gerade am Board gelten (aktives Profil oder Standard).
+    fn active_map(&self) -> (&Value, &Actions) {
+        static NULL: Value = Value::Null;
+        match self.active_profile.as_ref().and_then(|id| self.profiles.iter().find(|p| &p.id == id)) {
+            Some(p) => (&p.config, &p.actions),
+            None => (self.config.as_ref().unwrap_or(&NULL), &self.actions),
+        }
+    }
 }
 
 pub struct Shared {
@@ -66,6 +84,11 @@ pub struct Shared {
     audio: AudioMonitor,
     /// Zuletzt ans Board geschickte Status-Farben; None = nach dem Verbinden neu schicken
     status_sent: Mutex<Option<Vec<Option<[u8; 3]>>>>,
+    profiles_path: PathBuf,
+    /// Zuletzt ans Board geschicktes Profil (Some(None) = Standard); None = neu schicken
+    profile_sent: Mutex<Option<Option<String>>>,
+    /// Ein Makro läuft – ein weiterer Druck startet es nicht doppelt
+    macro_busy: AtomicBool,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -82,8 +105,13 @@ impl Shared {
         let oled_custom = oled.custom_docs();
         let sounds_path = actions_path.with_file_name("sounds.json");
         let sounds = Library::load(&sounds_path);
+        let profiles_path = actions_path.with_file_name("profiles.json");
+        let profiles = keymap::load(&profiles_path);
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, sounds, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, sounds, profiles, ..Default::default() }),
+            profiles_path,
+            profile_sent: Mutex::new(None),
+            macro_busy: AtomicBool::new(false),
             sounds_dir: actions_path.with_file_name("sounds"),
             sounds_path,
             player: SoundPlayer::start(),
@@ -171,30 +199,105 @@ impl Shared {
         Ok(ids)
     }
 
-    /// Sound löschen; Tasten, die ihn abspielen, werden geleert.
+    /// Sound löschen; Slots, die ihn abspielen, werden geleert – in der Standard-Belegung und in allen Profilen.
     pub fn remove_sound(&self, app: &AppHandle, id: String) -> Result<(), String> {
         let dir = self.sounds_dir.clone();
         self.player.stop(&id); // läuft er noch, verstummt er mit dem Löschen
         self.edit_sounds(app, |lib| lib.remove(&dir, &id))?;
-        let keys = sounds::keys_with_sound(&self.state.lock().unwrap().actions, &id);
-        if keys.is_empty() {
-            return Ok(());
+        let (slots, config) = {
+            let s = self.state.lock().unwrap();
+            (sounds::keys_with_sound(&s.actions, &id), s.config.clone())
+        };
+        if !slots.is_empty() {
+            if let Some(mut config) = config {
+                for k in &slots {
+                    keymap::clear_slot(&mut config, k);
+                }
+                self.set_config(app, config);
+            }
+            for k in slots {
+                self.set_action(app, k, None)?;
+            }
         }
-        let config = self.state.lock().unwrap().config.clone();
-        if let Some(mut config) = config {
-            for k in &keys {
-                if let Some(entry) = k.parse::<usize>().ok().and_then(|i| config["keys"].get_mut(i)) {
-                    *entry = json!({"type": "none"});
+        let touched = {
+            let mut s = self.state.lock().unwrap();
+            let mut touched = false;
+            for p in &mut s.profiles {
+                for k in sounds::keys_with_sound(&p.actions, &id) {
+                    keymap::clear_slot(&mut p.config, &k);
+                    p.actions.keys.remove(&k);
+                    touched = true;
                 }
             }
-            self.set_config(app, config);
-        }
-        for k in keys {
-            if let Ok(key) = k.parse() {
-                self.set_action(app, key, None)?;
-            }
+            touched
+        };
+        if touched {
+            self.edit_profiles(app, |_| ())?;
         }
         Ok(())
+    }
+
+    // --- Profile (v8) ---
+
+    /// Profil anlegen oder ersetzen (gleiche id).
+    pub fn save_profile(&self, app: &AppHandle, mut profile: Profile) -> Result<(), String> {
+        let mut exes: Vec<String> = profile.exes.iter().map(|e| keymap::exe_name(e.trim())).filter(|e| !e.is_empty()).collect();
+        exes.dedup();
+        profile.exes = exes;
+        self.edit_profiles(app, |list| match list.iter_mut().find(|p| p.id == profile.id) {
+            Some(p) => *p = profile,
+            None => list.push(profile),
+        })
+    }
+
+    pub fn delete_profile(&self, app: &AppHandle, id: String) -> Result<(), String> {
+        self.edit_profiles(app, |list| list.retain(|p| p.id != id))
+    }
+
+    fn edit_profiles(&self, app: &AppHandle, f: impl FnOnce(&mut Vec<Profile>)) -> Result<(), String> {
+        let list = {
+            let mut s = self.state.lock().unwrap();
+            f(&mut s.profiles);
+            s.profiles.clone()
+        };
+        *self.profile_sent.lock().unwrap() = None; // aktives Profil evtl. geändert → beim nächsten Takt neu schicken
+        self.emit_state(app);
+        keymap::save(&self.profiles_path, &list).map_err(|e| format!("Profile nicht gespeichert: {e}"))
+    }
+
+    /// Vordergrundprogramm prüfen; passt ein Profil, gilt es am Board (v8). Das eigene Fenster zählt nicht –
+    /// sonst fiele das Profil beim Bearbeiten in MacroBoard immer auf Standard zurück.
+    fn sync_profile(&self, app: &AppHandle) {
+        let fg = keymap::foreground();
+        let (changed, msg) = {
+            let mut s = self.state.lock().unwrap();
+            let mut changed = false;
+            if let Some((pid, exe)) = fg
+                && pid != std::process::id()
+                && s.last_exe.as_deref() != Some(exe.as_str())
+            {
+                s.last_exe = Some(exe);
+                changed = true;
+            }
+            let v8 = s.connection == "connected" && s.proto.unwrap_or(0) >= 8;
+            let profile = s.last_exe.as_deref().and_then(|e| keymap::profile_for(&s.profiles, e)).filter(|_| v8);
+            let active = profile.map(|p| p.id.clone());
+            let msg = profile.map(Profile::set_profile_msg).unwrap_or_else(|| json!({"cmd": "set_profile", "keys": null}));
+            if active != s.active_profile {
+                s.active_profile = active.clone();
+                changed = true;
+            }
+            (changed, v8.then_some((active, msg)))
+        };
+        if changed {
+            self.emit_state(app);
+        }
+        if let Some((active, msg)) = msg {
+            let mut sent = self.profile_sent.lock().unwrap();
+            if sent.as_ref() != Some(&active) && self.send(msg).is_some() {
+                *sent = Some(active);
+            }
+        }
     }
 
     /// Name und/oder Lautstärke eines Sounds ändern.
@@ -233,12 +336,16 @@ impl Shared {
         self.player.playing()
     }
 
-    pub fn set_action(&self, app: &AppHandle, key: u8, action: Option<Action>) -> Result<(), String> {
+    /// Aktion der Standard-Belegung für einen Slot (`3`, `3.hold`, `L3`…) setzen oder löschen.
+    pub fn set_action(&self, app: &AppHandle, slot: String, action: Option<Action>) -> Result<(), String> {
+        if keymap::parse_slot(&slot).is_none() {
+            return Err(format!("Unbekannter Slot {slot}"));
+        }
         let actions = {
             let mut s = self.state.lock().unwrap();
             match action {
-                Some(a) => s.actions.keys.insert(key.to_string(), a),
-                None => s.actions.keys.remove(&key.to_string()),
+                Some(a) => s.actions.keys.insert(slot, a),
+                None => s.actions.keys.remove(&slot),
             };
             s.actions.clone()
         };
@@ -481,6 +588,7 @@ impl Shared {
             s.proto = hello.map(|h| h.proto);
         }
         *self.status_sent.lock().unwrap() = None; // Board hat nach Neustart/Trennen keinen Status mehr
+        *self.profile_sent.lock().unwrap() = None; // … und kein Profil
         self.emit_state(app);
     }
 
@@ -560,46 +668,63 @@ impl Shared {
     }
 
     fn on_event(self: &Arc<Self>, app: &AppHandle, ev: Event) {
-        let Event::Key { key, down } = ev;
-        let _ = app.emit("key", json!({"key": key, "down": down}));
-        if !down {
-            return;
-        }
+        let (slot, kind) = match ev {
+            Event::Key { key, down } => {
+                let _ = app.emit("key", json!({"key": key, "down": down}));
+                let s = self.state.lock().unwrap();
+                if !down || s.proto.unwrap_or(0) >= 8 {
+                    return; // ab v8 löst das Board die Geste auf und meldet sie per fire
+                }
+                let kind = s.config.as_ref().and_then(|c| c["keys"][key as usize]["type"].as_str()).unwrap_or("none");
+                (key.to_string(), kind.to_string())
+            }
+            Event::Fire { id, kind } => {
+                let _ = app.emit("fire", json!({"id": id, "type": kind}));
+                (id, kind)
+            }
+        };
         let action = {
             let s = self.state.lock().unwrap();
-            let is_host = s
-                .config
-                .as_ref()
-                .and_then(|c| c["keys"].get(key as usize))
-                .map(|k| k["type"] == "host")
-                .unwrap_or(false);
-            if !is_host || s.test_mode {
+            if kind != "host" || s.test_mode {
                 return; // Test-Modus: die Oberfläche zeigt die Aktion nur an
             }
-            s.actions.keys.get(&key.to_string()).cloned()
+            s.active_map().1.keys.get(&slot).cloned()
         };
         let Some(action) = action else { return };
         let (me, app) = (self.clone(), app.clone());
-        thread::spawn(move || {
-            if action.kind == "mic" {
-                if let Err(e) = me.audio.toggle_mic() {
-                    me.report_error(&app, format!("Mikro: {e}"));
-                }
-                me.sync_status(&app); // Licht sofort, nicht erst beim nächsten Takt
-                return;
+        thread::spawn(move || me.run_action(&app, &action));
+    }
+
+    fn run_action(&self, app: &AppHandle, action: &Action) {
+        let label = |fallback: &str| if action.label.is_empty() { fallback.to_string() } else { action.label.clone() };
+        let r = match action.kind.as_str() {
+            "mic" => {
+                let r = self.audio.toggle_mic().map(drop).map_err(|e| format!("Mikro: {e}"));
+                self.sync_status(app); // Licht sofort, nicht erst beim nächsten Takt
+                r
             }
-            if action.kind == "sound" {
-                if let Err(e) = me.toggle_sound(&action.target) {
-                    let name = if action.label.is_empty() { "Sound" } else { &action.label };
-                    me.report_error(&app, format!("{name}: {e}"));
-                }
-                return;
-            }
-            if let Err(e) = actions::plan_launch(&action).and_then(|l| actions::run(&l)) {
-                let name = if action.label.is_empty() { &action.target } else { &action.label };
-                me.report_error(&app, format!("{name}: {e}"));
-            }
-        });
+            "sound" => self.toggle_sound(&action.target).map(drop).map_err(|e| format!("{}: {e}", label("Sound"))),
+            "macro" => self.run_macro(&action.steps).map_err(|e| format!("{}: {e}", label("Makro"))),
+            _ => actions::plan_launch(action).and_then(|l| actions::run(&l)).map_err(|e| format!("{}: {e}", label(&action.target))),
+        };
+        if let Err(e) = r {
+            self.report_error(app, e);
+        }
+    }
+
+    fn run_macro(&self, steps: &[macros::Step]) -> Result<(), String> {
+        if self.macro_busy.swap(true, Ordering::SeqCst) {
+            return Ok(()); // läuft schon
+        }
+        let tap = |codes: &[u8]| {
+            self.request(json!({"cmd": "tap", "codes": codes}), Duration::from_secs(2))
+                .map_err(|e| format!("Tasten nicht gesendet ({e:?})"))?;
+            thread::sleep(Duration::from_millis(30)); // Windows verarbeitet die Tasten, bevor Text folgt
+            Ok(())
+        };
+        let r = macros::run(steps, tap, macros::type_text, thread::sleep);
+        self.macro_busy.store(false, Ordering::SeqCst);
+        r
     }
 
     /// Status-Licht aus Belegung + Mikro/Lautsprecher-Zustand; bei Änderung an die Oberfläche und (ab v7) ans Board.
@@ -607,7 +732,8 @@ impl Shared {
         let audio = self.audio.state();
         let (colors, changed, send) = {
             let mut s = self.state.lock().unwrap();
-            let colors = status::status_colors(s.config.as_ref().unwrap_or(&Value::Null), &s.actions, audio);
+            let (map, actions) = s.active_map();
+            let colors = status::status_colors(map, actions, audio);
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
             s.status_leds = colors.clone();
@@ -623,8 +749,11 @@ impl Shared {
     }
 
     fn timer_loop(&self, app: AppHandle) {
-        loop {
+        for tick in 0u64.. {
             thread::sleep(TIMER_TICK);
+            if tick % 6 == 0 {
+                self.sync_profile(&app); // ~3× pro Sekunde reicht für einen Programmwechsel
+            }
             self.sync_status(&app);
             let outs = self.autosave.lock().unwrap().poll(self.now());
             for out in outs {

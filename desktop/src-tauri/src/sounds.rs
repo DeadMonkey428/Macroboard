@@ -93,7 +93,7 @@ impl Library {
     }
 }
 
-/// Tasten ("0".."8"), die diesen Sound abspielen.
+/// Slots (`3`, `3.hold`, `L3`…), die diesen Sound abspielen.
 pub fn keys_with_sound(actions: &Actions, id: &str) -> Vec<String> {
     actions.keys.iter().filter(|(_, a)| a.kind == "sound" && a.target == id).map(|(k, _)| k.clone()).collect()
 }
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn finds_keys_playing_a_sound() {
         let mut a = Actions::default();
-        let act = |kind: &str, target: &str| crate::actions::Action { kind: kind.into(), target: target.into(), args: String::new(), label: String::new() };
+        let act = |kind: &str, target: &str| crate::actions::Action { kind: kind.into(), target: target.into(), ..Default::default() };
         a.keys.insert("1".into(), act("sound", "s1"));
         a.keys.insert("4".into(), act("sound", "s2"));
         a.keys.insert("6".into(), act("sound", "s1"));

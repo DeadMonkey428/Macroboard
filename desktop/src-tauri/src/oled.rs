@@ -154,7 +154,7 @@ mod tests {
     }
 
     fn act(target: &str) -> Action {
-        Action { kind: "open".into(), target: target.into(), args: String::new(), label: String::new() }
+        Action { kind: "open".into(), target: target.into(), ..Default::default() }
     }
 
     #[test]

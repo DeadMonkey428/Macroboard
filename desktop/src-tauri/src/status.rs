@@ -42,7 +42,7 @@ mod tests {
         keys[2] = json!({"type": "host"});
         keys[3] = json!({"type": "consumer", "code": 233});
         let mut actions = Actions::default();
-        let act = |kind: &str| Action { kind: kind.into(), target: String::new(), args: String::new(), label: String::new() };
+        let act = |kind: &str| Action { kind: kind.into(), ..Default::default() };
         actions.keys.insert("0".into(), act("mic"));
         actions.keys.insert("2".into(), act("sound"));
         actions.keys.insert("5".into(), act("mic")); // Aktion liegt noch herum, Taste ist aber keine host-Taste

@@ -6,20 +6,25 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Action {
+    /// open | sound | mic | macro
     pub kind: String,
+    #[serde(default)]
     pub target: String,
     #[serde(default)]
     pub args: String,
     #[serde(default)]
     pub label: String,
+    /// Makro-Schritte; leer weggelassen, damit bestehende Tasten-„Gesichter“ (OLED) gleich bleiben
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::macros::Step>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Actions {
     #[serde(default)]
-    pub keys: BTreeMap<String, Action>, // Schlüssel "0".."8"
+    pub keys: BTreeMap<String, Action>, // Slot-ID: "0".."8", "3.hold", "L3.double" (keymap.rs)
 }
 
 /// `<pfad><suffix>`, z. B. actions.json → actions.json.bak
@@ -44,13 +49,17 @@ pub fn load(path: &Path) -> Actions {
     }
 }
 
-/// Atomar: `<name>.tmp` schreiben, dann über das Ziel umbenennen.
 pub fn save(path: &Path, a: &Actions) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(a)?)
+}
+
+/// Atomar: `<name>.tmp` schreiben, dann über das Ziel umbenennen.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = with_suffix(path, ".tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(a)?)?;
+    fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path)
 }
 
@@ -153,7 +162,7 @@ mod tests {
     }
 
     fn act(target: &str, args: &str) -> Action {
-        Action { kind: "open".into(), target: target.into(), args: args.into(), label: String::new() }
+        Action { kind: "open".into(), target: target.into(), args: args.into(), ..Default::default() }
     }
 
     #[test]
