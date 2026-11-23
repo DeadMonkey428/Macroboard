@@ -1,6 +1,6 @@
 import { activeApp } from "./apps";
 import { CONSUMER, comboLabel } from "./keys";
-import type { Action, KeyEntry } from "./store";
+import type { Action, PlainEntry } from "./store";
 
 export interface Face {
   icon: string;
@@ -10,13 +10,16 @@ export interface Face {
 const CONSUMER_ICON: Record<number, string> = { 233: "🔊", 234: "🔉", 226: "🔇", 205: "⏯", 181: "⏭", 182: "⏮", 402: "🧮" };
 
 /** Was auf einer Taste im Board-Abbild steht. */
-export function keyFace(entry: KeyEntry, action?: Action, layout?: Map<string, string>): Face {
+export function keyFace(entry: PlainEntry, action?: Action, layout?: Map<string, string>): Face {
   switch (entry.type) {
     case "combo":
       return { icon: "⌨", text: comboLabel(entry.codes, layout) };
     case "consumer":
       return { icon: CONSUMER_ICON[entry.code] ?? "🎵", text: CONSUMER[entry.code] ?? `Medien ${entry.code}` };
+    case "layer":
+      return { icon: "⇧", text: "Ebene 2" };
     case "host": {
+      if (action?.kind === "macro") return { icon: "🧩", text: action.label || "Makro" };
       if (action?.kind === "sound") return { icon: "🔊", text: action.label || "Sound" };
       if (action?.kind === "mic") return { icon: "🎤", text: "Mikro" };
       if (!action?.target) return { icon: "🚀", text: "Programm wählen" };

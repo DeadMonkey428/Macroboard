@@ -1,4 +1,4 @@
-import type { Action, KeyEntry } from "./store";
+import type { Action, PlainEntry as KeyEntry } from "./store";
 
 export interface App {
   name: string;
@@ -29,13 +29,18 @@ export function activeApp(entry: KeyEntry, action?: Action): App | undefined {
 
 /** Gehört die Taste in den Reiter „Applikationen“? */
 export function isAppEntry(entry: KeyEntry, action?: Action): boolean {
-  if (isSoundKey(entry, action) || isMicKey(entry, action)) return false;
+  if (isSoundKey(entry, action) || isMicKey(entry, action) || isMacroKey(entry, action)) return false;
   return entry.type === "host" || (entry.type === "consumer" && entry.code === CALC_CONSUMER);
 }
 
 /** Mikro stumm/an (Reiter „Medien“, Status-Licht vom PC)? */
 export function isMicKey(entry: KeyEntry, action?: Action): boolean {
   return entry.type === "host" && action?.kind === "mic";
+}
+
+/** Makro (Reiter „Makro“)? */
+export function isMacroKey(entry: KeyEntry, action?: Action): boolean {
+  return entry.type === "host" && action?.kind === "macro";
 }
 
 /** Gehört die Taste in den Reiter „Sounds“? */

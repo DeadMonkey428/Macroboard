@@ -11,6 +11,10 @@ describe("Test-Modus: was wäre passiert?", () => {
     expect(describeAction({ type: "host" }, spotify)).toBe("Spotify öffnen");
     expect(describeAction({ type: "host" })).toBe("kein Programm gewählt");
     expect(describeAction({ type: "none" })).toBe("nicht belegt");
+    expect(describeAction({ type: "layer" })).toBe("Ebene 2 (solange gehalten)");
+    const m = { kind: "macro" as const, target: "", args: "", label: "Gruss", steps: [] };
+    expect(describeAction({ type: "host" }, m)).toBe("Makro „Gruss“ abspielen");
+    expect(isAppEntry({ type: "host" }, m)).toBe(false);
   });
 
   it("Sound-Tasten: eigenes Gesicht, eigener Reiter, eigener Text", () => {

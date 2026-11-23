@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { appState, keyLayout, pressedKeys, releasedAt } from "$lib/store";
+  import { appState, current, keyLayout, pressedKeys, releasedAt } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace } from "$lib/labels";
   import { iconFor } from "$lib/icons";
@@ -45,7 +45,9 @@
   });
 
   // Echte Programm-Icons für Applikationen-Tasten
-  const targets = $derived(JSON.stringify(Array.from({ length: 9 }, (_, i) => $appState?.actions.keys[String(i)]?.target ?? "")));
+  const targets = $derived(JSON.stringify(Array.from({ length: 9 }, (_, i) => $current.action(i)?.target ?? "")));
+  // OLED-Vorschau zeigt, was die Displays zeigen: die Standard-Belegung beim Tippen
+  const plainView = $derived(!$current.profile && $current.layer === 0 && $current.gesture === "tap");
   $effect(() => {
     const list: string[] = JSON.parse(targets);
     list.forEach((t, i) => iconFor(t).then((url) => (icons = { ...icons, [i]: url })));
@@ -75,8 +77,9 @@
 
 <div class="board">
   {#each Array(9) as _, i}
-    {@const entry = $appState?.config?.keys[i] ?? { type: "none" as const }}
-    {@const face = keyFace(entry, $appState?.actions.keys[String(i)], $keyLayout)}
+    {@const entry = $current.entry(i)}
+    {@const face = keyFace(entry, $current.action(i), $keyLayout)}
+    {@const full = ($current.layer ? $current.map.layer : $current.map.keys)?.[i]}
     {@const c = colors[i]}
     <button
       bind:this={keyEls[i]}
@@ -88,7 +91,10 @@
       onclick={() => { selected = i; tap(i); }}
     >
       <span class="num">{i + 1}</span>
-      {#if displays.has(i)}
+      {#if $current.gesture === "tap" && (full?.hold || full?.double)}
+        <span class="gest" title="Auch beim Halten / Doppeltippen belegt">{full?.hold ? "⏱" : ""}{full?.double ? "2×" : ""}</span>
+      {/if}
+      {#if displays.has(i) && plainView}
         <canvas class="oled" width={W} height={H} use:oled={$oledPreview[i]} title="OLED-Vorschau"></canvas>
       {:else if entry.type === "host" && icons[i]}
         <img class="appicon" src={icons[i]} alt="" />
@@ -145,6 +151,7 @@
   .key.down::after { opacity: 1; filter: blur(calc(var(--glow-blur) * 1.5)); }
   .key.down .oled { filter: invert(1); }
   .num { position: absolute; top: 6px; left: 9px; font-size: 11px; color: var(--text-dim); }
+  .gest { position: absolute; top: 5px; right: 8px; font-size: 10px; color: var(--accent); }
   .icon { font-size: 26px; line-height: 1; min-height: 26px; }
   .appicon { width: 32px; height: 32px; }
   .oled {

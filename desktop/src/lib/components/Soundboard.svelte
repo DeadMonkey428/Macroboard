@@ -4,6 +4,7 @@
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { appState, lastError, setAction, type Sound } from "$lib/store";
   import { filterSounds, keysFor } from "$lib/soundboard";
+  import { slotLabel } from "$lib/keymap";
 
   const lib = $derived($appState?.sounds ?? { sounds: [], master: 1 });
   const actions = $derived($appState?.actions.keys ?? {});
@@ -46,7 +47,7 @@
     if (!name.trim() || name.trim() === s.name) return;
     run(invoke("update_sound", { id: s.id, name: name.trim() }));
     // Tasten mit diesem Sound zeigen den neuen Namen (Board-Abbild, OLED)
-    for (const k of keysFor(actions, s.id)) setAction(k, { ...actions[String(k)], label: name.trim() });
+    for (const k of keysFor(actions, s.id)) setAction(k, { ...actions[k], label: name.trim() });
   }
 
   async function remove(s: Sound) {
@@ -100,7 +101,7 @@
           <button class="play" title="Abspielen / stoppen" onclick={() => toggle(s)}>
             <span class="icon">{playing.includes(s.id) ? "■" : "▶"}</span>
             <span class="label">{s.name}</span>
-            <span class="keys">{keysFor(actions, s.id).map((k) => `T${k + 1}`).join(" ")}</span>
+            <span class="keys">{keysFor(actions, s.id).map(slotLabel).join(" · ")}</span>
           </button>
           <button class="pen" title="Bearbeiten" onclick={() => (editId = editId === s.id ? null : s.id)}>✎</button>
         </div>

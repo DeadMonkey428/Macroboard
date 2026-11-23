@@ -7,6 +7,10 @@ describe("keyFace", () => {
     expect(keyFace({ type: "consumer", code: 233 })).toEqual({ icon: "🔊", text: "Lauter" });
     expect(keyFace({ type: "consumer", code: 205 }).text).toBe("Play/Pause");
     expect(keyFace({ type: "none" })).toEqual({ icon: "", text: "—" });
+    expect(keyFace({ type: "layer" })).toEqual({ icon: "⇧", text: "Ebene 2" });
+    const m = { kind: "macro" as const, target: "", args: "", label: "", steps: [{ text: "x" }] };
+    expect(keyFace({ type: "host" }, m)).toEqual({ icon: "🧩", text: "Makro" });
+    expect(keyFace({ type: "host" }, { ...m, label: "Signatur" }).text).toBe("Signatur");
   });
 
   it("zeigt bei Programmen den Namen, sonst den Dateinamen ohne Endung", () => {

@@ -1,6 +1,6 @@
 // Test-Modus: Board tippt nichts, App startet nichts – stattdessen eine Liste, was passiert wäre.
 import { keyFace } from "./labels";
-import type { Action, KeyEntry } from "./store";
+import type { Action, PlainEntry } from "./store";
 
 export interface LogEntry {
   time: string;
@@ -9,14 +9,17 @@ export interface LogEntry {
 }
 
 /** Was ein Druck auf diese Taste ausgelöst hätte, in Worten. */
-export function describeAction(entry: KeyEntry, action?: Action, layout?: Map<string, string>): string {
+export function describeAction(entry: PlainEntry, action?: Action, layout?: Map<string, string>): string {
   const { text } = keyFace(entry, action, layout);
   switch (entry.type) {
     case "combo":
       return `${text} tippen`;
     case "consumer":
       return text;
+    case "layer":
+      return "Ebene 2 (solange gehalten)";
     case "host":
+      if (action?.kind === "macro") return `Makro „${text}“ abspielen`;
       if (action?.kind === "sound") return `Sound „${text}“ abspielen`;
       if (action?.kind === "mic") return "Mikro stumm/an umschalten";
       return action?.target ? `${text} öffnen` : "kein Programm gewählt";

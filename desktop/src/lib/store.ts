@@ -1,19 +1,38 @@
 // Ansicht des Zustands, der im Rust-Backend lebt. Keine eigene Speicher-Logik hier.
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Leds } from "./leds";
+import { entryAt, parseSlot, slotId, withEntry, type Gesture, type Keymap, type Layer } from "./keymap";
 import { describeAction, pushLog, type LogEntry } from "./testLog";
 
-export type KeyEntry =
+/** Eintrag ohne Gesten. layer = Ebene 2, solange gehalten (v8). */
+export type PlainEntry =
   | { type: "none" }
   | { type: "combo"; codes: number[] }
   | { type: "consumer"; code: number }
-  | { type: "host" };
+  | { type: "host" }
+  | { type: "layer" };
+
+/** Eintrag einer Taste: Tippen plus optional Halten/Doppelt (v8). */
+export type KeyEntry = PlainEntry & { hold?: PlainEntry; double?: PlainEntry };
 
 export interface Config {
   keys: KeyEntry[];
+  /** Ebene 2 (v8; ältere Firmware liefert sie nicht) */
+  layer?: KeyEntry[];
   leds: Leds;
+}
+
+export type Step = { keys: number[] } | { text: string } | { wait: number };
+
+export interface Profile {
+  id: string;
+  name: string;
+  /** exe-Dateinamen, klein */
+  exes: string[];
+  config: Keymap;
+  actions: { keys: Record<string, Action> };
 }
 
 export interface Sound {
@@ -24,11 +43,12 @@ export interface Sound {
 }
 
 export interface Action {
-  /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID) */
-  kind: "open" | "sound" | "mic";
+  /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID), macro = Schritte */
+  kind: "open" | "sound" | "mic" | "macro";
   target: string;
   args: string;
   label: string;
+  steps?: Step[];
 }
 
 export interface AppState {
@@ -56,9 +76,66 @@ export interface AppState {
   audio: { mic: boolean | null; speaker: boolean | null };
   /** Status-Licht je Taste (liegt über allen Effekten) */
   status_leds: ([number, number, number] | null)[];
+  /** Programm-Profile (v8) und das gerade am Board geltende */
+  profiles: Profile[];
+  active_profile: string | null;
+  /** zuletzt aktives fremdes Programm (exe) */
+  last_exe: string | null;
 }
 
 export const appState = writable<AppState | null>(null);
+/** Was gerade bearbeitet wird: Profil (null = Standard), Ebene, Geste. */
+export const view = writable<{ profile: string | null; layer: Layer; gesture: Gesture }>({ profile: null, layer: 0, gesture: "tap" });
+
+/** Belegung + Aktionen der bearbeiteten Ansicht. */
+export const current = derived([appState, view], ([s, v]) => {
+  const profile = s?.profiles?.find((p) => p.id === v.profile) ?? null;
+  const map: Keymap = profile ? profile.config : (s?.config ?? { keys: [] });
+  const actions = profile ? profile.actions.keys : (s?.actions.keys ?? {});
+  return {
+    ...v,
+    profile,
+    map,
+    entry: (i: number) => entryAt(map, i, v.layer, v.gesture),
+    action: (i: number): Action | undefined => actions[slotId(i, v.layer, v.gesture)],
+  };
+});
+
+/** Belegung + Aktionen, die gerade am Board gelten (aktives Profil oder Standard). */
+export function activeMap(s: AppState): { map: Keymap; actions: Record<string, Action> } {
+  const p = s.profiles?.find((x) => x.id === s.active_profile);
+  return p ? { map: p.config, actions: p.actions.keys } : { map: s.config ?? { keys: [] }, actions: s.actions.keys };
+}
+
+/** Profil sofort lokal ändern (zwei Änderungen direkt nacheinander dürfen sich nicht überschreiben) und speichern. */
+function editProfile(id: string, change: (p: Profile) => void) {
+  const s = get(appState);
+  const old = s?.profiles?.find((p) => p.id === id);
+  if (!s || !old) return;
+  const p = structuredClone(old);
+  change(p);
+  appState.set({ ...s, profiles: s.profiles.map((x) => (x.id === id ? p : x)) });
+  return invoke("save_profile", { profile: p }).catch((e) => lastError.set(String(e)));
+}
+
+/** Eintrag der Taste in der bearbeiteten Ansicht setzen. */
+export function setSlot(i: number, e: PlainEntry) {
+  const v = get(view);
+  if (v.profile) return editProfile(v.profile, (p) => (p.config = withEntry(p.config, i, v.layer, v.gesture, e)));
+  updateConfig((c) => Object.assign(c, withEntry(c, i, v.layer, v.gesture, e)));
+}
+
+/** Aktion der Taste in der bearbeiteten Ansicht setzen/löschen. */
+export function setSlotAction(i: number, a: Action | null) {
+  const v = get(view);
+  const slot = slotId(i, v.layer, v.gesture);
+  if (v.profile)
+    return editProfile(v.profile, (p) => {
+      if (a) p.actions.keys[slot] = a;
+      else delete p.actions.keys[slot];
+    });
+  return setAction(slot, a);
+}
 export const pressedKeys = writable<boolean[]>(Array(9).fill(false));
 /** Date.now() des letzten Loslassens je Taste (0 = nie) – Druck-Effekte klingen ab da aus (Vorschau) */
 export const releasedAt = writable<number[]>(Array(9).fill(0));
@@ -72,17 +149,22 @@ export const testLog = writable<LogEntry[]>([]);
 
 export async function init() {
   await listen<AppState>("state", (e) => appState.set(e.payload));
+  const log = (slot: string) => {
+    const s = get(appState);
+    const p = parseSlot(slot);
+    if (!s?.test_mode || !s.config || !p) return;
+    const { map, actions } = activeMap(s);
+    const text = describeAction(entryAt(map, p.key, p.layer, p.gesture), actions[slot], get(keyLayout));
+    const time = new Date().toLocaleTimeString("de-CH");
+    testLog.update((l) => pushLog(l, { time, key: p.key, text }));
+  };
   await listen<{ key: number; down: boolean }>("key", (e) => {
     const { key, down } = e.payload;
     pressedKeys.update((p) => p.map((v, i) => (i === key ? down : v)));
     if (!down) releasedAt.update((p) => p.map((v, i) => (i === key ? Date.now() : v)));
-    const s = get(appState);
-    if (down && s?.test_mode && s.config) {
-      const text = describeAction(s.config.keys[key], s.actions.keys[String(key)], get(keyLayout));
-      const time = new Date().toLocaleTimeString("de-CH");
-      testLog.update((l) => pushLog(l, { time, key, text }));
-    }
+    if (down && (get(appState)?.proto ?? 0) < 8) log(String(key)); // ab v8 meldet das Board die Geste
   });
+  await listen<{ id: string; type: string }>("fire", (e) => log(e.payload.id));
   await listen<string>("error", (e) => lastError.set(e.payload));
   appState.set(await invoke<AppState>("get_state"));
   try {
@@ -103,6 +185,7 @@ export function updateConfig(change: (c: Config) => void) {
   invoke("set_config", { config });
 }
 
-export function setAction(key: number, action: Action | null) {
-  return invoke("set_action", { key, action }).catch((e) => lastError.set(String(e)));
+/** Aktion der Standard-Belegung für einen Slot („3“, „3.hold“, „L3“). */
+export function setAction(slot: string, action: Action | null) {
+  return invoke("set_action", { slot, action }).catch((e) => lastError.set(String(e)));
 }

@@ -24,8 +24,8 @@ describe("Soundboard: suchen und sortieren", () => {
 
   it("findet die Tasten, die einen Sound spielen", () => {
     const a = (kind: "open" | "sound", target: string): Action => ({ kind, target, args: "", label: "" });
-    const actions = { "6": a("sound", "s100"), "1": a("sound", "s100"), "2": a("open", "s100"), "3": a("sound", "s200") };
-    expect(keysFor(actions, "s100")).toEqual([1, 6]);
+    const actions = { "6": a("sound", "s100"), "L0.hold": a("sound", "s100"), "1": a("sound", "s100"), "2": a("open", "s100"), "3": a("sound", "s200") };
+    expect(keysFor(actions, "s100")).toEqual(["L0.hold", "1", "6"]);
     expect(keysFor(actions, "s999")).toEqual([]);
   });
 });

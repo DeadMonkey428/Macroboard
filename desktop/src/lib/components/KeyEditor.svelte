@@ -1,10 +1,11 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { appState, keyLayout, oledEditor, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
+  import { appState, current, keyLayout, oledEditor, setSlot, setSlotAction, view, type Action, type PlainEntry, type Step } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
-  import { APPS, activeApp, isAppEntry, isMicKey, isSoundKey, type App } from "$lib/apps";
+  import { APPS, activeApp, isAppEntry, isMacroKey, isMicKey, isSoundKey, type App } from "$lib/apps";
   import SoundLibrary from "./SoundLibrary.svelte";
+  import MacroEditor from "./MacroEditor.svelte";
   import ProgramList from "./ProgramList.svelte";
 
   let { index, onopensounds }: { index: number; onopensounds?: () => void } = $props();
@@ -18,12 +19,17 @@
     .filter(([c]) => c < 224)
     .sort((a, b) => a[0] - b[0]);
 
-  const entry: KeyEntry = $derived($appState?.config?.keys[index] ?? { type: "none" });
-  const action: Action | undefined = $derived($appState?.actions.keys[String(index)]);
+  const entry: PlainEntry = $derived($current.entry(index));
+  const action: Action | undefined = $derived($current.action(index));
   const codes: number[] = $derived(entry.type === "combo" ? entry.codes : []);
+  const v8 = $derived(($appState?.proto ?? 0) >= 8);
+  const GESTURES = [["tap", "Tippen"], ["hold", "Halten"], ["double", "Doppelt"]] as const;
 
-  function setEntry(e: KeyEntry) {
-    updateConfig((c) => (c.keys[index] = e));
+  function setEntry(e: PlainEntry) {
+    setSlot(index, e);
+  }
+  function setAction(_i: number, a: Action | null) {
+    setSlotAction(index, a);
   }
   function setCodes(next: number[]) {
     setEntry(next.length ? { type: "combo", codes: next } : { type: "none" });
@@ -44,7 +50,7 @@
   let recording = $state(false);
   let rec: number[] = $state([]);
   let recIndex = 0; // Taste, für die gerade aufgenommen wird (gesetzt in startRecording)
-  const recorder = new Recorder((codes) => updateConfig((c) => (c.keys[recIndex] = { type: "combo", codes })));
+  const recorder = new Recorder((codes) => setSlot(recIndex, { type: "combo", codes }));
 
   function sync() {
     recording = recorder.active;
@@ -79,24 +85,35 @@
   }
   $effect(() => {
     index; // andere Taste gewählt → laufende Aufnahme verwerfen (nie auf die neue Taste schreiben)
+    $view; // … ebenso anderes Profil, andere Ebene oder Geste
     return cancelRecording;
   });
 
   /** Reiter wechseln: Aufnahme abbrechen, dann Art setzen. */
   // Reiter „Sounds“ angeklickt, aber noch kein Sound gewählt (Taste bleibt bis zur Wahl unverändert)
   let soundTab = $state(false);
+  let macroTab = $state(false);
   $effect(() => {
     index;
+    $view;
     soundTab = false;
+    macroTab = false;
   });
-  const sound = $derived(isSoundKey(entry, action) || soundTab);
-  function choose(e: KeyEntry) {
+  const sound = $derived(!macroTab && (isSoundKey(entry, action) || soundTab));
+  const macro = $derived(!soundTab && (isMacroKey(entry, action) || macroTab));
+  const other = $derived(!recording && !sound && !macro);
+  function choose(e: PlainEntry) {
     cancelRecording();
     soundTab = false;
+    macroTab = false;
     // Wechsel von Sound zu Applikationen: die Sound-Aktion gehört nicht zum Programm-Reiter
     // auch eine liegengebliebene (z. B. nach dem Aufnehmen einer Kombination), sonst käme sie mit „host“ zurück
-    if (action?.kind === "sound" || action?.kind === "mic") setAction(index, null);
+    if (action?.kind === "sound" || action?.kind === "mic" || action?.kind === "macro") setAction(index, null);
     setEntry(e);
+  }
+  function setMacro(steps: Step[], label: string) {
+    if (entry.type !== "host") setEntry({ type: "host" });
+    setAction(index, { kind: "macro", target: "", args: "", label, steps });
   }
 
   // --- Programm öffnen ---
@@ -135,20 +152,34 @@
 
 <section>
   <div class="head">
-    <h3>Taste {index + 1}</h3>
-    {#if $appState?.displays.includes(index)}
+    <h3>Taste {index + 1}{$current.layer ? " · Ebene 2" : ""}</h3>
+    {#if $appState?.displays.includes(index) && !$current.profile}
       <button class="oledbtn" onclick={() => oledEditor.set(index)}>🖼 OLED bearbeiten</button>
     {/if}
   </div>
+  {#if v8}
+    <div class="gest" title="Halten: ab 0,4 s gedrückt. Doppelt: zweimal schnell.">
+      <span>Beim</span>
+      {#each GESTURES as [g, name]}
+        <button class:active={$current.gesture === g} onclick={() => view.update((v) => ({ ...v, gesture: g }))}>{name}</button>
+      {/each}
+    </div>
+  {/if}
   <div class="seg">
-    <button class:active={recording || (!sound && entry.type === "combo")} onclick={() => { soundTab = false; if (entry.type !== "combo" && !recording) startRecording(); }}>⌨ Kombination</button>
-    <button class:active={!recording && !sound && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action))} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
-    <button class:active={!recording && !sound && isAppEntry(entry, action)} onclick={() => choose({ type: "host" })}>🚀 Applikationen</button>
-    <button class:active={!recording && sound} onclick={() => { cancelRecording(); soundTab = true; }}>🎵 Sounds</button>
-    <button class:active={!recording && !sound && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
+    <button class:active={recording || (other && entry.type === "combo")} onclick={() => { soundTab = false; macroTab = false; if (entry.type !== "combo" && !recording) startRecording(); }}>⌨ Kombination</button>
+    <button class:active={other && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action))} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
+    <button class:active={other && isAppEntry(entry, action)} onclick={() => choose({ type: "host" })}>🚀 Programme</button>
+    <button class:active={!recording && sound} onclick={() => { cancelRecording(); macroTab = false; soundTab = true; }}>🎵 Sounds</button>
+    <button class:active={!recording && macro} disabled={!v8} title={v8 ? "" : "Ab Firmware 0.11"} onclick={() => { cancelRecording(); soundTab = false; macroTab = true; }}>🧩 Makro</button>
+    {#if $current.layer === 0}
+      <button class:active={other && entry.type === "layer"} disabled={!v8} title={v8 ? "Solange gehalten gilt Ebene 2" : "Ab Firmware 0.11"} onclick={() => choose({ type: "layer" })}>⇧ Ebene 2</button>
+    {/if}
+    <button class:active={other && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
-  {#if recording || (!sound && entry.type === "combo")}
+  {#if macro}
+    <MacroEditor steps={action?.kind === "macro" ? (action.steps ?? []) : []} label={action?.kind === "macro" ? action.label : ""} onchange={setMacro} />
+  {:else if recording || (!sound && entry.type === "combo")}
     <div class="combo" class:rec={recording}>
       {recording ? (rec.length ? comboLabel(rec, $keyLayout) : "Kombination drücken …") : comboLabel(codes, $keyLayout)}
     </div>
@@ -195,6 +226,8 @@
     <input type="text" placeholder="Startparameter (optional)" bind:value={args} onchange={saveAction} />
     <input type="text" placeholder="Anzeigename (optional)" bind:value={label} onchange={saveAction} />
     <p class="hint">Startet am PC, solange MacroBoard im Tray läuft.</p>
+  {:else if entry.type === "layer"}
+    <p class="hint">Solange diese Taste gehalten wird, gilt Ebene 2 (oben umschalten zum Belegen). Leere Tasten auf Ebene 2 tun dasselbe wie auf Ebene 1.</p>
   {:else if entry.type === "consumer" || isMicKey(entry, action)}
     <div class="chips">
       {#each MEDIA as [c, n]}
@@ -211,8 +244,10 @@
 
 <style>
   section { display: flex; flex-direction: column; gap: 10px; }
-  .seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .seg button { padding: 8px 4px; font-size: 12px; }
+  .gest { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+  .gest button { padding: 3px 10px; font-size: 12px; border-radius: 999px; }
   .combo {
     font-family: var(--font-mono);
     font-size: 16px;

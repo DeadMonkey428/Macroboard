@@ -3,11 +3,12 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { appState, init, keyLayout, lastError, oledEditor, setAction, updateConfig } from "$lib/store";
+  import { appState, init, keyLayout, lastError, oledEditor, setSlot, setSlotAction } from "$lib/store";
   import { keyAt } from "$lib/hit";
   import { syncOled } from "$lib/oledSync";
   import BoardView from "$lib/components/BoardView.svelte";
   import KeyEditor from "$lib/components/KeyEditor.svelte";
+  import ProfileBar from "$lib/components/ProfileBar.svelte";
   import LedPanel from "$lib/components/LedPanel.svelte";
   import StatusPill from "$lib/components/StatusPill.svelte";
   import BoardPanel from "$lib/components/BoardPanel.svelte";
@@ -46,13 +47,13 @@
         if (AUDIO.test(path)) {
           invoke<string[]>("add_sounds", { paths: [path] }).then(([id]) => {
             if (!id) return;
-            updateConfig((c) => (c.keys[key] = { type: "host" }));
-            setAction(key, { kind: "sound", target: id, args: "", label: name });
+            setSlot(key, { type: "host" });
+            setSlotAction(key, { kind: "sound", target: id, args: "", label: name });
           }, (e) => lastError.set(String(e)));
           return;
         }
-        updateConfig((c) => (c.keys[key] = { type: "host" }));
-        setAction(key, { kind: "open", target: path, args: "", label: name });
+        setSlot(key, { type: "host" });
+        setSlotAction(key, { kind: "open", target: path, args: "", label: name });
       }
     });
     return () => void unlisten.then((f) => f());
@@ -108,6 +109,7 @@
     </div>
     <aside>
       {#if $appState?.config}
+        <ProfileBar />
         <KeyEditor index={selected} onopensounds={() => (page = "sounds")} />
         <hr />
         <LedPanel />
