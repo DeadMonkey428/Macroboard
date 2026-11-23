@@ -590,6 +590,10 @@ def test_show_icon_errors():
         assert json.loads(handle_line(json.dumps(msg).encode(), default_config(), 0, icons, None, mode)[0])["ok"] is False
     assert mode.live == set() and icons.shown == []
 
+def test_layer_key_tap_has_no_gestures():
+    # sonst wäre Ebene 2 nur 0 ms aktiv (verzögertes Tippen) – Gesten fallen weg
+    assert validate_keys(keys_with({"type": "layer", "hold": {"type": "host"}, "double": {"type": "host"}}))[0] == {"type": "layer"}
+
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):

@@ -330,9 +330,9 @@ def poll_serial():
                 store(new)
         elif mode.profile is not was_profile:
             use_keys()
-        for codes, cc in mode.taps:  # Kurzdrücke aus Makros – vor der Antwort, damit sie vor folgendem Text ankommen
+        taps, mode.taps = mode.taps, []  # erst leeren: ein HID-Fehler darf sie nicht beim nächsten Befehl wiederholen
+        for codes, cc in taps:  # Kurzdrücke aus Makros – vor der Antwort, damit sie vor folgendem Text ankommen
             run([("press", codes, cc), ("release", codes, cc)])  # run() lässt sie im Test-Modus weg
-        mode.taps = []
         data_port.write(resp)
         if file_writer.failed:  # Update-Übertragung/-Prüfung fehlgeschlagen → rot blinken
             file_writer.failed = False

@@ -93,8 +93,15 @@ export const appState = writable<AppState | null>(null);
 /** Was gerade bearbeitet wird: Profil (null = Standard), Ebene, Geste. */
 export const view = writable<{ profile: string | null; layer: Layer; gesture: Gesture }>({ profile: null, layer: 0, gesture: "tap" });
 
+const STANDARD = { profile: null, layer: 0, gesture: "tap" } as const;
+/** Ansicht, die wirklich gilt: unter Firmware 0.11 (v8) gibt es nur Standard / Ebene 1 / Tippen. */
+function effective(s: AppState | null, v: { profile: string | null; layer: Layer; gesture: Gesture }) {
+  return (s?.proto ?? 0) >= 8 ? v : STANDARD;
+}
+
 /** Belegung + Aktionen der bearbeiteten Ansicht. */
-export const current = derived([appState, view], ([s, v]) => {
+export const current = derived([appState, view], ([s, raw]) => {
+  const v = effective(s, raw);
   const profile = s?.profiles?.find((p) => p.id === v.profile) ?? null;
   const map: Keymap = profile ? profile.config : (s?.config ?? { keys: [] });
   const actions = profile ? profile.actions.keys : (s?.actions.keys ?? {});
@@ -113,8 +120,15 @@ export function activeMap(s: AppState): { map: Keymap; actions: Record<string, A
   return p ? { map: p.config, actions: p.actions.keys } : { map: s.config ?? { keys: [] }, actions: s.actions.keys };
 }
 
+/** Neues Profil sofort lokal anlegen (die Ansicht kann gleich darauf wechseln) und speichern. */
+export function addProfile(p: Profile) {
+  const s = get(appState);
+  if (s) appState.set({ ...s, profiles: [...(s.profiles ?? []), p] });
+  return invoke("save_profile", { profile: p }).catch((e) => lastError.set(String(e)));
+}
+
 /** Profil sofort lokal ändern (zwei Änderungen direkt nacheinander dürfen sich nicht überschreiben) und speichern. */
-function editProfile(id: string, change: (p: Profile) => void) {
+export function editProfile(id: string, change: (p: Profile) => void) {
   const s = get(appState);
   const old = s?.profiles?.find((p) => p.id === id);
   if (!s || !old) return;
@@ -126,14 +140,14 @@ function editProfile(id: string, change: (p: Profile) => void) {
 
 /** Eintrag der Taste in der bearbeiteten Ansicht setzen. */
 export function setSlot(i: number, e: PlainEntry) {
-  const v = get(view);
+  const v = effective(get(appState), get(view));
   if (v.profile) return editProfile(v.profile, (p) => (p.config = withEntry(p.config, i, v.layer, v.gesture, e)));
   updateConfig((c) => Object.assign(c, withEntry(c, i, v.layer, v.gesture, e)));
 }
 
 /** Aktion der Taste in der bearbeiteten Ansicht setzen/löschen. */
 export function setSlotAction(i: number, a: Action | null) {
-  const v = get(view);
+  const v = effective(get(appState), get(view));
   const slot = slotId(i, v.layer, v.gesture);
   if (v.profile)
     return editProfile(v.profile, (p) => {

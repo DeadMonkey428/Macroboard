@@ -222,6 +222,13 @@ def test_reset_forgets_everything():
     assert e.up(0, 10) == [] and e.tick(5000) == [] and e.up(2, 10) == []
 
 
+def test_layer2_key_with_only_gestures_is_not_skipped():
+    e = engine(FN, A, layer=[NONE, dict(NONE, hold=B)] + [NONE] * 7)
+    e.down(0, 0)
+    e.down(1, 10)
+    assert fired(e.tick(10 + HOLD_MS)) == [("L1.hold", "combo")]
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

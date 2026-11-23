@@ -95,7 +95,7 @@ class KeyEngine:
 
     def _entry(self, i):
         e = self._layer[i]
-        if self._layers and e["type"] != "none":
+        if self._layers and (e["type"] != "none" or "hold" in e or "double" in e):
             return e, "L%d" % i
         return self._keys[i], str(i)
 

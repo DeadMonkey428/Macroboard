@@ -2,7 +2,7 @@
   // Welche Belegung bearbeitet wird: Standard (gespeichert im Board) oder ein Programm-Profil, Ebene 1/2.
   import { invoke } from "@tauri-apps/api/core";
   import { ask } from "@tauri-apps/plugin-dialog";
-  import { appState, current, lastError, view, type Profile } from "$lib/store";
+  import { addProfile, appState, current, editProfile, lastError, view, type Profile } from "$lib/store";
 
   const s = $derived($appState);
   const v8 = $derived((s?.proto ?? 0) >= 8);
@@ -15,8 +15,9 @@
     if ($view.profile && !profiles.some((x) => x.id === $view.profile)) view.update((v) => ({ ...v, profile: null }));
   });
 
+  // optimistisch (wie Tasten-Änderungen): eine gleich folgende Tasten-Änderung baut darauf auf
   function save(next: Profile) {
-    invoke("save_profile", { profile: next }).catch((e) => lastError.set(String(e)));
+    editProfile(next.id, (p) => Object.assign(p, next));
   }
   function pick(id: string) {
     view.update((v) => ({ ...v, profile: id || null }));
@@ -26,7 +27,7 @@
     const id = Date.now().toString(36);
     const none = Array.from({ length: 9 }, () => ({ type: "none" as const }));
     // Start = Kopie der Standard-Belegung, damit nur die Unterschiede neu belegt werden müssen
-    save({
+    addProfile({
       id,
       name: s.last_exe ? s.last_exe.replace(/\.exe$/i, "") : `Profil ${profiles.length + 1}`,
       exes: s.last_exe ? [s.last_exe] : [],

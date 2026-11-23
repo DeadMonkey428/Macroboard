@@ -94,7 +94,7 @@
   </ol>
   <div class="row">
     {#if recAt !== null}
-      <button class="primary" onclick={() => recorder.stop()}>■ Übernehmen</button>
+      <button class="primary" onclick={() => { recorder.stop(); stopListening(); }}>■ Übernehmen</button>
       <button onclick={cancel}>Abbrechen</button>
     {:else}
       <button disabled={steps.length >= MAX} onclick={() => record(steps.length)}>+ ⌨ Tasten</button>

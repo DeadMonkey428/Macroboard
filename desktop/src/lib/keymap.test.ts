@@ -44,6 +44,12 @@ describe("Einträge je Ansicht", () => {
     expect(m.keys[0]).toEqual({ type: "host", double: { type: "host" } });
   });
 
+  it("Ebenen-Taste hat keine Gesten (wie die Firmware)", () => {
+    const m = withEntry(map(), 0, 0, "tap", { type: "layer" });
+    expect(m.keys[0]).toEqual({ type: "layer" });
+    expect(withEntry(m, 0, 0, "hold", { type: "host" }).keys[0]).toEqual({ type: "layer" });
+  });
+
   it("legt eine fehlende Ebene 2 an und ändert das Original nicht", () => {
     const orig = { keys: map().keys };
     const m = withEntry(orig, 4, 1, "tap", { type: "host" });

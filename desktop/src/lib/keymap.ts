@@ -43,7 +43,10 @@ export function withEntry(map: Keymap, key: number, layer: Layer, gesture: Gestu
   const old = list[key] ?? NONE;
   let e: KeyEntry;
   if (gesture === "tap") {
-    e = { ...entry, ...(old.hold && { hold: old.hold }), ...(old.double && { double: old.double }) };
+    // Ebenen-Taste ohne Gesten (Firmware verwirft sie: verzögertes Tippen hielte Ebene 2 nur 0 ms)
+    e = entry.type === "layer" ? { ...entry } : { ...entry, ...(old.hold && { hold: old.hold }), ...(old.double && { double: old.double }) };
+  } else if (old.type === "layer") {
+    e = old;
   } else {
     e = { ...old };
     if (entry.type === "none") delete e[gesture];
