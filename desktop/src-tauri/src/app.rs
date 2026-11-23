@@ -163,6 +163,7 @@ impl Shared {
     /// Sound löschen; Tasten, die ihn abspielen, werden geleert.
     pub fn remove_sound(&self, app: &AppHandle, id: String) -> Result<(), String> {
         let dir = self.sounds_dir.clone();
+        self.player.stop(&id); // läuft er noch, verstummt er mit dem Löschen
         self.edit_sounds(app, |lib| lib.remove(&dir, &id))?;
         let keys = sounds::keys_with_sound(&self.state.lock().unwrap().actions, &id);
         if keys.is_empty() {

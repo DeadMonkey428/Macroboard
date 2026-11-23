@@ -100,6 +100,7 @@ pub fn keys_with_sound(actions: &Actions, id: &str) -> Vec<String> {
 
 enum Cmd {
     Toggle { id: String, path: PathBuf, volume: f32, reply: Sender<Result<bool, String>> },
+    Stop { id: String },
     StopAll,
     Playing { reply: Sender<Vec<String>> },
 }
@@ -135,6 +136,9 @@ impl SoundPlayer {
                         });
                         let _ = reply.send(r);
                     }
+                    Cmd::Stop { id } => {
+                        playing.remove(&id);
+                    }
                     Cmd::StopAll => playing.clear(),
                     Cmd::Playing { reply } => {
                         let _ = reply.send(playing.keys().cloned().collect());
@@ -152,6 +156,10 @@ impl SoundPlayer {
             .send(Cmd::Toggle { id: id.into(), path, volume: volume.clamp(0.0, 1.0), reply })
             .map_err(|_| "Audio-Wiedergabe läuft nicht".to_string())?;
         rx.recv_timeout(Duration::from_secs(5)).unwrap_or(Err("Audio-Wiedergabe antwortet nicht".into()))
+    }
+
+    pub fn stop(&self, id: &str) {
+        let _ = self.tx.send(Cmd::Stop { id: id.into() });
     }
 
     pub fn stop_all(&self) {
@@ -246,6 +254,9 @@ mod tests {
         assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(true));
         assert_eq!(player.playing(), vec!["a".to_string()]);
         assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(false)); // nochmal = stoppen
+        assert!(player.playing().is_empty());
+        assert_eq!(player.toggle("a", p.clone(), 1.0), Ok(true));
+        player.stop("a"); // gelöscht, während er läuft
         assert!(player.playing().is_empty());
         std::fs::write(d.join("kaputt.mp3"), b"kein mp3").unwrap();
         assert!(player.toggle("b", d.join("kaputt.mp3"), 1.0).unwrap_err().contains("nicht lesbar"));
