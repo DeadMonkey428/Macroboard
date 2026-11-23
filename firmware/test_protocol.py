@@ -306,6 +306,9 @@ class FakeIcons:
     def clear(self, key):
         self.cleared.append(key)
 
+    def restore(self, key):
+        self.shown.append((key, "gespeichert"))
+
 
 def b64(data):
     import binascii
@@ -565,6 +568,27 @@ def test_tap_queues_keys_for_main():
 def test_fire_event():
     from protocol import fire_event
     assert json.loads(fire_event("L3.hold", "host")) == {"event": "fire", "id": "L3.hold", "type": "host"}
+
+
+def test_show_icon_is_ram_only_and_marks_live():
+    from protocol import Mode, handle_line
+    import base64
+    icons, mode = FakeIcons(), Mode()
+    data = base64.b64encode(bytes(360)).decode()
+    r = json.loads(handle_line(json.dumps({"cmd": "show_icon", "key": 1, "data": data}).encode(), default_config(), 0, icons, None, mode)[0])
+    assert r == {"ok": True} and icons.shown == [(1, bytes(360))] and icons.saved == []
+    assert mode.live == {1}
+    handle_line(b'{"cmd":"show_icon","key":1,"data":null}', default_config(), 0, icons, None, mode)
+    assert icons.shown[-1] == (1, "gespeichert") and mode.live == set()
+
+
+def test_show_icon_errors():
+    from protocol import Mode, handle_line
+    icons, mode = FakeIcons(), Mode()
+    for msg in ({"key": 7, "data": None}, {"key": 1, "data": "AAAA"}, {"key": 1}):
+        msg["cmd"] = "show_icon"
+        assert json.loads(handle_line(json.dumps(msg).encode(), default_config(), 0, icons, None, mode)[0])["ok"] is False
+    assert mode.live == set() and icons.shown == []
 
 
 if __name__ == "__main__":

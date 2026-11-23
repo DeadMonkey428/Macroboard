@@ -12,13 +12,15 @@ class Mode:
     """Betriebsart nur im RAM (nie gespeichert): test = Tastendrücke nicht an den PC senden,
     status = Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über allen Effekten,
     profile = Tasten des Programm-Profils ({"keys", "layer"}) statt der Config-Tasten,
-    taps = Kurzdrücke vom PC (Makros), main.py führt sie aus und leert die Liste."""
+    taps = Kurzdrücke vom PC (Makros), main.py führt sie aus und leert die Liste,
+    live = Tasten, deren OLED gerade ein Live-Bild vom PC zeigt (statt des gespeicherten Icons)."""
 
     def __init__(self):
         self.test = False
         self.status = [None] * KEY_COUNT
         self.profile = None
         self.taps = []
+        self.live = set()
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -276,6 +278,22 @@ def _set_icon(msg, icons):
     return _resp({"ok": True})
 
 
+def _show_icon(msg, icons, mode):
+    """Live-Bild nur anzeigen (nichts speichern); data null = wieder das gespeicherte Icon."""
+    key = _icon_key(msg, icons)
+    if mode is None or "data" not in msg:
+        raise ValueError("data fehlt")
+    if msg["data"] is None:
+        icons.restore(key)
+        mode.live.discard(key)
+        return
+    raw = _b64(msg["data"])
+    if len(raw) != ICON_BYTES:
+        raise ValueError("Icon muss %d Bytes haben" % ICON_BYTES)
+    icons.show(key, raw)
+    mode.live.add(key)
+
+
 def _set_oled_slots(msg, icons):
     slots = sorted(_int(k, 0, KEY_COUNT - 1, "slots") for k in _list(msg.get("slots"), "slots"))
     if len(set(slots)) != len(slots):
@@ -341,8 +359,11 @@ def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
         except Exception as e:  # Vertrauensgrenze
             return error_response(str(e) or "ungültig"), None, False
         return _resp({"ok": True}), None, False
-    if cmd in ("set_icon", "clear_icon"):
+    if cmd in ("set_icon", "clear_icon", "show_icon"):
         try:
+            if cmd == "show_icon":
+                _show_icon(msg, icons, mode)
+                return _resp({"ok": True}), None, False
             if cmd == "set_icon":
                 return _set_icon(msg, icons), None, False
             icons.clear(_icon_key(msg, icons))

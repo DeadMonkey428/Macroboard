@@ -123,3 +123,6 @@ Regeln:
   - Nur im RAM. `get_config` liefert nie das Profil.
   - `{"cmd":"set_profile","keys":null}` löscht es, ebenso Neustart oder Trennen der App (DTR weg).
 - **Kurzdruck** (Makros): `{"cmd":"tap","codes":[224,4]}` oder `{"cmd":"tap","cc":233}` → `{"ok":true}`, das Board drückt und lässt los. Im Test-Modus passiert nichts.
+- **Live-OLED:** `{"cmd":"show_icon","key":1,"data":"<Base64, 360 Bytes>"}` → `{"ok":true}`. Das Display zeigt das Bild, gespeichert wird nichts (schnell, schont den Flash).
+  - `"data": null` zeigt wieder das gespeicherte Icon.
+  - Trennt die App (DTR weg), zeigen alle Live-Displays wieder ihr gespeichertes Icon.

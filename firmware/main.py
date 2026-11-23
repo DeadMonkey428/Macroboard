@@ -121,6 +121,14 @@ class Icons:
         self.store.clear(key)
         oled_call(key, show_number, key)
 
+    def restore(self, key):
+        """Gespeichertes Icon (oder die Nummer) wieder zeigen – nach einem Live-Bild."""
+        data = self.store.load(key)
+        if data:
+            oled_call(key, show_icon, data)
+        else:
+            oled_call(key, show_number, key)
+
 
 def oled_call(key, fn, *args):
     """Jeder OLED-Zugriff abgesichert: bei einem Fehler Bus-Sperre lösen und das Display weglassen.
@@ -364,12 +372,15 @@ def tick():
 
     if data_port is not None:
         poll_serial()
-        if not data_port.connected and (mode.test or any(mode.status) or mode.profile):
+        if not data_port.connected and (mode.test or any(mode.status) or mode.profile or mode.live):
             mode.test = False  # App weg → nie ein unbemerkt „stummes“ Board
             mode.status = [None] * 9  # … kein veraltetes Status-Licht
-            mode.profile = None  # … und wieder die gespeicherte Belegung
+            mode.profile = None  # … wieder die gespeicherte Belegung
             use_keys()
-            print("Test-Modus, Status und Profil aus (Datenkanal geschlossen)")
+            for key in mode.live:  # … und keine stehengebliebene Uhr
+                icons.restore(key)
+            mode.live = set()
+            print("Test-Modus, Status, Profil und Live-OLED aus (Datenkanal geschlossen)")
 
     for i, btn in enumerate(buttons):
         state = not btn.value
