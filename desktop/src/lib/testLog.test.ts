@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeAction, pushLog } from "./testLog";
 import { keyFace } from "./labels";
-import { isAppEntry, isSoundKey } from "./apps";
+import { isAppEntry, isMicKey, isSoundKey } from "./apps";
 
 describe("Test-Modus: was wäre passiert?", () => {
   it("beschreibt jede Belegung in Worten", () => {
@@ -21,6 +21,15 @@ describe("Test-Modus: was wäre passiert?", () => {
     expect(isAppEntry({ type: "host" }, horn)).toBe(false); // gehört nicht zu „Applikationen“
     const calc = { kind: "open" as const, target: "calc.exe", args: "", label: "" };
     expect([isSoundKey({ type: "host" }, calc), isAppEntry({ type: "host" }, calc)]).toEqual([false, true]);
+  });
+
+  it("Mikro-Tasten: eigenes Gesicht, gehören zu „Medien“, nicht zu „Applikationen“", () => {
+    const mic = { kind: "mic" as const, target: "", args: "", label: "" };
+    expect(keyFace({ type: "host" }, mic)).toEqual({ icon: "🎤", text: "Mikro" });
+    expect(describeAction({ type: "host" }, mic)).toBe("Mikro stumm/an umschalten");
+    expect(isMicKey({ type: "host" }, mic)).toBe(true);
+    expect(isMicKey({ type: "none" }, mic)).toBe(false);
+    expect(isAppEntry({ type: "host" }, mic)).toBe(false);
   });
 
   it("behält die neuesten 20 Einträge, neueste zuerst", () => {

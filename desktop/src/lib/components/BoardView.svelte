@@ -35,7 +35,8 @@
         const now = Date.now();
         const t = s.time_ms_at ? boardTime(now, s.time_ms_at) : performance.now() / 1000;
         const since = $releasedAt.map((p) => (p ? (now - p) / 1000 : 1000));
-        colors = frame(s.config.leds, t, $pressedKeys, since);
+        // Status-Licht vom PC (z. B. Mikro stumm) liegt wie am Board über allen Effekten
+        colors = frame(s.config.leds, t, $pressedKeys, since).map((c, i) => s.status_leds?.[i] ?? c);
       }
       raf = requestAnimationFrame(tick);
     };

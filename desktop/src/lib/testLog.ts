@@ -18,6 +18,7 @@ export function describeAction(entry: KeyEntry, action?: Action, layout?: Map<st
       return text;
     case "host":
       if (action?.kind === "sound") return `Sound „${text}“ abspielen`;
+      if (action?.kind === "mic") return "Mikro stumm/an umschalten";
       return action?.target ? `${text} öffnen` : "kein Programm gewählt";
     default:
       return "nicht belegt";

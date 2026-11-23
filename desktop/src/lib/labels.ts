@@ -18,6 +18,7 @@ export function keyFace(entry: KeyEntry, action?: Action, layout?: Map<string, s
       return { icon: CONSUMER_ICON[entry.code] ?? "🎵", text: CONSUMER[entry.code] ?? `Medien ${entry.code}` };
     case "host": {
       if (action?.kind === "sound") return { icon: "🔊", text: action.label || "Sound" };
+      if (action?.kind === "mic") return { icon: "🎤", text: "Mikro" };
       if (!action?.target) return { icon: "🚀", text: "Programm wählen" };
       const app = activeApp(entry, action);
       if (app) return { icon: app.icon, text: action.label || app.name };

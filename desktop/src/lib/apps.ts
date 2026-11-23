@@ -29,8 +29,13 @@ export function activeApp(entry: KeyEntry, action?: Action): App | undefined {
 
 /** Gehört die Taste in den Reiter „Applikationen“? */
 export function isAppEntry(entry: KeyEntry, action?: Action): boolean {
-  if (isSoundKey(entry, action)) return false;
+  if (isSoundKey(entry, action) || isMicKey(entry, action)) return false;
   return entry.type === "host" || (entry.type === "consumer" && entry.code === CALC_CONSUMER);
+}
+
+/** Mikro stumm/an (Reiter „Medien“, Status-Licht vom PC)? */
+export function isMicKey(entry: KeyEntry, action?: Action): boolean {
+  return entry.type === "host" && action?.kind === "mic";
 }
 
 /** Gehört die Taste in den Reiter „Sounds“? */

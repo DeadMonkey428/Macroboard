@@ -3,7 +3,7 @@
   import { appState, keyLayout, oledEditor, setAction, updateConfig, type Action, type KeyEntry } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
   import { Recorder } from "$lib/recorder";
-  import { APPS, activeApp, isAppEntry, isSoundKey, type App } from "$lib/apps";
+  import { APPS, activeApp, isAppEntry, isMicKey, isSoundKey, type App } from "$lib/apps";
   import SoundLibrary from "./SoundLibrary.svelte";
   import ProgramList from "./ProgramList.svelte";
 
@@ -94,7 +94,7 @@
     cancelRecording();
     soundTab = false;
     // Wechsel von Sound zu Applikationen: die Sound-Aktion gehört nicht zum Programm-Reiter
-    if (isSoundKey(entry, action)) setAction(index, null);
+    if (isSoundKey(entry, action) || isMicKey(entry, action)) setAction(index, null);
     setEntry(e);
   }
 
@@ -141,7 +141,7 @@
   </div>
   <div class="seg">
     <button class:active={recording || (!sound && entry.type === "combo")} onclick={() => { soundTab = false; if (entry.type !== "combo" && !recording) startRecording(); }}>⌨ Kombination</button>
-    <button class:active={!recording && !sound && entry.type === "consumer" && !isAppEntry(entry)} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
+    <button class:active={!recording && !sound && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action))} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
     <button class:active={!recording && !sound && isAppEntry(entry, action)} onclick={() => choose({ type: "host" })}>🚀 Applikationen</button>
     <button class:active={!recording && sound} onclick={() => { cancelRecording(); soundTab = true; }}>🎵 Sounds</button>
     <button class:active={!recording && !sound && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
@@ -194,13 +194,15 @@
     <input type="text" placeholder="Startparameter (optional)" bind:value={args} onchange={saveAction} />
     <input type="text" placeholder="Anzeigename (optional)" bind:value={label} onchange={saveAction} />
     <p class="hint">Startet am PC, solange MacroBoard im Tray läuft.</p>
-  {:else if entry.type === "consumer"}
+  {:else if entry.type === "consumer" || isMicKey(entry, action)}
     <div class="chips">
       {#each MEDIA as [c, n]}
-        <button class:active={entry.code === Number(c)} onclick={() => setEntry({ type: "consumer", code: Number(c) })}>{n}</button>
+        <button class:active={entry.type === "consumer" && entry.code === Number(c)} onclick={() => choose({ type: "consumer", code: Number(c) })}>{n}</button>
       {/each}
+      <button class:active={isMicKey(entry, action)} title="Windows-Mikro stumm/an – Taste leuchtet rot, solange stumm"
+        onclick={() => { setEntry({ type: "host" }); setAction(index, { kind: "mic", target: "", args: "", label: "" }); }}>🎤 Mikro stumm</button>
     </div>
-    <p class="hint">Lauter und Leiser wiederholen sich beim Halten.</p>
+    <p class="hint">Lauter und Leiser wiederholen sich beim Halten. „Stumm“ und „Mikro stumm“ leuchten rot, solange stumm (ab Firmware 0.10).</p>
   {:else}
     <p class="hint">Diese Taste tut nichts.</p>
   {/if}

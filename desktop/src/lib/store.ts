@@ -25,7 +25,7 @@ export interface Sound {
 
 export interface Action {
   /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID) */
-  kind: "open" | "sound";
+  kind: "open" | "sound" | "mic";
   target: string;
   args: string;
   label: string;
@@ -52,6 +52,10 @@ export interface AppState {
   test_mode: boolean;
   /** Soundboard-Bibliothek */
   sounds: { sounds: Sound[]; master: number };
+  /** Windows: Mikro/Lautsprecher stumm? (null = unbekannt) */
+  audio: { mic: boolean | null; speaker: boolean | null };
+  /** Status-Licht je Taste (liegt über allen Effekten) */
+  status_leds: ([number, number, number] | null)[];
 }
 
 export const appState = writable<AppState | null>(null);
