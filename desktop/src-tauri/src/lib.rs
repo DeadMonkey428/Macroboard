@@ -1,4 +1,5 @@
 mod sounds;
+mod status;
 mod actions;
 mod app;
 mod autosave;
