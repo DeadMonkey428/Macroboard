@@ -38,7 +38,8 @@ export interface AppState {
   oled_slots: number[];
   proto: number | null;
   /** Eigene OLED-Designs (Editor-Dokumente) je Taste */
-  oled_custom: Record<string, unknown>;
+  /** eigene OLED-Designs: Dokument + die ans Board gesendeten Pixel (Base64) */
+  oled_custom: Record<string, { doc: unknown; data: string }>;
 }
 
 export const appState = writable<AppState | null>(null);

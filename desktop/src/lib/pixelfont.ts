@@ -7,7 +7,7 @@ const CP437: Record<string, number> = {
   Ä: 0x8e, Ö: 0x99, Ü: 0x9a, ä: 0x84, ö: 0x94, ü: 0x81, ß: 0xe1, é: 0x82, è: 0x8a, à: 0x85, "°": 0xf8, "€": 0xee, "µ": 0xe6,
 };
 
-const code = (ch: string) => CP437[ch] ?? (ch.charCodeAt(0) < 256 ? ch.charCodeAt(0) : 0x3f /* ? */);
+const code = (ch: string) => CP437[ch] ?? (ch.charCodeAt(0) < 0x80 ? ch.charCodeAt(0) : 0x3f /* ? */);
 
 export function pixelTextSize(text: string, scale: number): { w: number; h: number } {
   const n = [...text].length;

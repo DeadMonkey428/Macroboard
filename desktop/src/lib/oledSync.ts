@@ -6,7 +6,7 @@ import { keyFace } from "./labels";
 import { iconFor } from "./icons";
 import { toBase64 } from "./oled";
 import type { AppState } from "./store";
-import { autoDoc, normalizeDoc, type OledDoc } from "./oledDoc";
+import { autoDoc } from "./oledDoc";
 import { finish, renderBase } from "./oledRender";
 
 /** Zuletzt erzeugtes Bild je Taste – für die Vorschau im Board-Abbild. */
@@ -29,21 +29,21 @@ async function run(s: AppState | null, layout?: Map<string, string>) {
     const action = s.actions.keys[String(key)];
     const custom = s.oled_custom?.[String(key)];
     if (custom) {
-      // Eigenes Design: Rust schickt es selbst; hier nur die Vorschau zeichnen
-      const fp = "custom:" + JSON.stringify(custom);
+      // Eigenes Design: Rust schickt es selbst; Vorschau = genau die gesendeten Pixel
+      const fp = "custom:" + custom.data;
       if (sent.get(key) === fp) continue;
       sent.set(key, fp);
-      const doc = normalizeDoc(custom as Partial<OledDoc>);
-      const base = await renderBase(doc, entry.type === "host" ? await iconFor(action?.target) : null);
-      oledPreview.update((p) => ({ ...p, [key]: finish(base, doc).pages }));
+      const pages = Uint8Array.from(atob(custom.data), (c) => c.charCodeAt(0));
+      oledPreview.update((p) => ({ ...p, [key]: pages }));
       continue;
     }
     const face = keyFace(entry, action, layout);
     const fingerprint = JSON.stringify({ entry, action, face });
     if (sent.get(key) === fingerprint) continue;
     sent.set(key, fingerprint);
-    const doc = autoDoc(key, entry.type, face.icon, face.text);
-    const base = await renderBase(doc, entry.type === "host" ? await iconFor(action?.target) : null);
+    const appIcon = entry.type === "host" ? await iconFor(action?.target) : null;
+    const doc = autoDoc(key, entry.type, face.icon, face.text, !!appIcon);
+    const base = await renderBase(doc, appIcon);
     const bytes = finish(base, doc).pages;
     oledPreview.update((p) => ({ ...p, [key]: bytes }));
     await invoke("set_oled_icon", { key, entry, action: action ?? null, data: toBase64(bytes) });

@@ -48,7 +48,7 @@ export async function renderLayout(doc: OledDoc, appIconUrl: string | null): Pro
   const bits = pagesToBits(ditherToPages(gray));
 
   // Text: immer scharf – Pixelschrift direkt gesetzt, andere Schriften mit harter Schwelle statt Raster
-  const lines = doc.text.split("\n").slice(0, 2).filter((l, i) => l || i === 0);
+  const lines = doc.text.split("\n").slice(0, 3).filter((l, i) => l || i === 0);
   let textRect: Rect | null = null;
   if (doc.text.trim()) {
     const pixel = doc.font === "pixel";

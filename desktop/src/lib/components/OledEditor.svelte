@@ -15,13 +15,17 @@
   const entry = $derived($appState?.config?.keys[index] ?? { type: "none" as const });
   const action = $derived($appState?.actions.keys[String(index)]);
   let appIcon: string | null = $state(null);
+  // Editor wird je Taste neu geöffnet: Anfangswerte festhalten ist gewollt
+  // svelte-ignore state_referenced_locally
+  const appIconLoaded = iconFor(action?.target);
+  // svelte-ignore state_referenced_locally
+  const custom = $appState?.oled_custom?.[index];
 
   /** Startdokument: eigenes Design, sonst das automatische Bild der Taste. */
   function initialDoc(): OledDoc {
-    const custom = $appState?.oled_custom?.[index];
-    if (custom) return normalizeDoc(custom as Partial<OledDoc>);
+    if (custom) return normalizeDoc(custom.doc as Partial<OledDoc>);
     const face = keyFace(entry, action, $keyLayout);
-    return autoDoc(index, entry.type, face.icon, face.text);
+    return autoDoc(index, entry.type, face.icon, face.text, entry.type === "host" && !!action?.target);
   }
 
   let doc: OledDoc = $state(initialDoc());
@@ -35,14 +39,25 @@
   let hover: "icon" | "text" | null = $state(null);
 
   onMount(() => {
-    iconFor(action?.target).then((u) => (appIcon = u));
+    appIconLoaded.then((u) => {
+      appIcon = u;
+      // automatisches Bild ohne Programm-Icon (URL, leer): Emoji statt Lücke – wie auf dem Board
+      if (!custom && !u && doc.icon?.kind === "app") {
+        const e = keyFace(entry, action, $keyLayout).icon;
+        doc.icon = e ? { kind: "emoji", char: e } : null;
+      }
+    });
   });
 
-  // Basisbild neu zeichnen, wenn sich Icon/Text/Position ändern (nicht bei Pixel-Änderungen)
+  // Basisbild neu zeichnen, wenn sich Icon/Text/Position ändern (nicht bei Pixel-Änderungen).
+  // Nur das Ergebnis des neuesten Durchlaufs zählt (Bilder laden unterschiedlich schnell).
   const layout = $derived(JSON.stringify({ ...doc, paint: "", invert: false }) + appIcon);
+  let renderSeq = 0;
   $effect(() => {
     layout;
-    renderLayout(doc, appIcon).then((r) => {
+    const n = ++renderSeq;
+    renderLayout($state.snapshot(doc) as OledDoc, appIcon).then((r) => {
+      if (n !== renderSeq) return;
       base = r.bits;
       textRect = r.textRect;
     });
@@ -79,14 +94,16 @@
   }
 
   // --- Verschieben (Ziehen), Größe (Mausrad), Pfeiltasten ---
+  // mindestens 4 px bleiben sichtbar – sonst ließe sich ein Element nicht mehr anfassen
+  const keep = (v: number, size: number, max: number) => Math.round(Math.min(max - 4, Math.max(4 - size, v)));
   function moveBy(el: "icon" | "text", dx: number, dy: number) {
     if (el === "icon") {
-      doc.iconX = Math.round(doc.iconX + dx);
-      doc.iconY = Math.round(doc.iconY + dy);
+      doc.iconX = keep(doc.iconX + dx, doc.iconSize, W);
+      doc.iconY = keep(doc.iconY + dy, doc.iconSize, H);
     } else if (textRect) {
       // erster Zug am Text: von der automatischen auf eine freie Position wechseln
-      doc.textX = Math.round((doc.textX ?? textRect.x) + dx);
-      doc.textY = Math.round((doc.textY ?? textRect.y) + dy);
+      doc.textX = keep((doc.textX ?? textRect.x) + dx, textRect.w, W);
+      doc.textY = keep((doc.textY ?? textRect.y) + dy, textRect.h, H);
     }
   }
   function resizeBy(el: "icon" | "text", d: number) {
@@ -162,15 +179,32 @@
   function importImage(e: Event) {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => (doc.icon = { kind: "image", dataUrl: String(reader.result) });
-    reader.readAsDataURL(file);
+    // auf höchstens 80×80 verkleinern: das Original (evtl. MB groß) landet sonst in oled_icons.json
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 80 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = Object.assign(document.createElement("canvas"), {
+        width: Math.max(1, Math.round(img.naturalWidth * k)),
+        height: Math.max(1, Math.round(img.naturalHeight * k)),
+      });
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      doc.icon = { kind: "image", dataUrl: c.toDataURL("image/png") };
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      lastError.set("Bild konnte nicht gelesen werden.");
+    };
+    img.src = url;
   }
 
   async function save() {
     try {
-      const finalDoc = { ...doc, paint: encodePaint(paint) };
-      await invoke("set_oled_custom", { key: index, doc: finalDoc, data: toBase64(result.pages) });
+      // frisch rendern (mit geladenem Programm-Icon) statt ein evtl. veraltetes Zwischenbild zu senden
+      const finalDoc = { ...($state.snapshot(doc) as OledDoc), paint: encodePaint(paint) };
+      const r = await renderLayout(finalDoc, await appIconLoaded);
+      await invoke("set_oled_custom", { key: index, doc: finalDoc, data: toBase64(finish(r.bits, finalDoc).pages) });
       onclose();
     } catch (e) {
       lastError.set(String(e));

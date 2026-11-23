@@ -85,6 +85,7 @@ pub fn is_macroboard_drive(drive: &std::path::Path) -> bool {
 /// Firmware-Dateien (FILES) und `lib/` aufs Laufwerk kopieren. Nie settings.toml oder Icons.
 pub fn copy_to_drive(src: &std::path::Path, drive: &str, progress: &dyn Fn(usize, usize)) -> Result<usize, String> {
     let dst = std::path::Path::new(drive);
+    read_files(src)?; // fehlt eine Datei, gar nicht erst anfangen (nie eine halbe Firmware)
     let mut jobs: Vec<std::path::PathBuf> = FILES.iter().map(|f| f.into()).filter(|f: &std::path::PathBuf| src.join(f).is_file()).collect();
     collect_files(src, std::path::Path::new("lib"), &mut jobs);
     for (i, rel) in jobs.iter().enumerate() {
@@ -130,6 +131,22 @@ mod tests {
     }
 
     #[test]
+    fn copy_to_drive_refuses_incomplete_firmware() {
+        let base = std::env::temp_dir().join(format!("mb_copy_{}", std::process::id()));
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        for f in FILES.iter().filter(|f| **f != "main.py") {
+            std::fs::write(src.join(f), b"x").unwrap();
+        }
+        let r = copy_to_drive(&src, dst.to_str().unwrap(), &|_, _| {});
+        let copied = std::fs::read_dir(&dst).unwrap().count();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(r.unwrap_err().contains("main.py"));
+        assert_eq!(copied, 0, "nichts kopieren, wenn eine Datei fehlt");
+    }
+
+    #[test]
     fn read_files_refuses_incomplete_firmware() {
         let dir = std::env::temp_dir().join(format!("mb_fw_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -149,13 +166,15 @@ mod tests {
         let (src, dst) = (base.join("src"), base.join("drive"));
         std::fs::create_dir_all(src.join("lib/adafruit_hid")).unwrap();
         std::fs::create_dir_all(&dst).unwrap();
+        for f in FILES {
+            std::fs::write(src.join(f), "p").unwrap();
+        }
         std::fs::write(src.join("main.py"), "neu").unwrap();
-        std::fs::write(src.join("protocol.py"), "p").unwrap();
         std::fs::write(src.join("settings.toml"), "NICHT kopieren").unwrap();
         std::fs::write(src.join("lib/adafruit_hid/keyboard.mpy"), [1, 2, 3]).unwrap();
         std::fs::write(dst.join("settings.toml"), "MACROBOARD_OLEDS = \"1\"").unwrap();
         let n = copy_to_drive(&src, dst.to_str().unwrap(), &|_, _| {}).unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n, FILES.len() + 1);
         assert_eq!(std::fs::read_to_string(dst.join("main.py")).unwrap(), "neu");
         assert_eq!(std::fs::read(dst.join("lib/adafruit_hid/keyboard.mpy")).unwrap(), vec![1, 2, 3]);
         assert_eq!(std::fs::read_to_string(dst.join("settings.toml")).unwrap(), "MACROBOARD_OLEDS = \"1\"");

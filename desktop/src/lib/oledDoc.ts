@@ -1,6 +1,6 @@
 // OLED-Editor: Dokument-Modell und reine Pixel-Funktionen (getestet).
 // Bild = Icon + Text rendern → Dithering → Pixel-Änderungen (paint) → ggf. invertieren → Seitenformat.
-import { H, W, toBase64 } from "./oled";
+import { H, W, toBase64, wrapText } from "./oled";
 
 export const PIXELS = W * H; // 2880
 
@@ -35,25 +35,30 @@ export function normalizeDoc(d: Partial<OledDoc> | null | undefined): OledDoc {
   const x = d ?? {};
   return {
     icon: x.icon ?? null,
-    iconX: clamp(x.iconX, -40, W, 0),
-    iconY: clamp(x.iconY, -40, H, 0),
+    // großzügig: gespeicherte Positionen dürfen sich beim Laden nicht ändern (Vorschau = Board)
+    iconX: clamp(x.iconX, -200, W, 0),
+    iconY: clamp(x.iconY, -100, H, 0),
     iconSize: clamp(x.iconSize, 8, 40, 40),
     text: typeof x.text === "string" ? x.text : "",
     textSize: clamp(x.textSize, 8, 24, 8),
     font: x.font === "sans" || x.font === "mono" || x.font === "bold" ? x.font : "pixel",
     align: x.align === "center" || x.align === "right" ? x.align : "left",
-    textX: x.textX == null ? null : clamp(x.textX, -40, W, 0),
-    textY: x.textY == null ? null : clamp(x.textY, -20, H, 0),
+    textX: x.textX == null ? null : clamp(x.textX, -200, W, 0),
+    textY: x.textY == null ? null : clamp(x.textY, -100, H, 0),
     invert: x.invert === true,
     paint: typeof x.paint === "string" ? x.paint : "",
   };
 }
 
-/** Automatisches Bild einer Taste (ohne eigenes Design): Icon links + Pixeltext; ohne Belegung groß die Nummer. */
-export function autoDoc(key: number, entryType: string, faceIcon: string, faceText: string): OledDoc {
+/** Automatisches Bild einer Taste (ohne eigenes Design): Icon links + Pixeltext; ohne Belegung groß die Nummer.
+ *  appIcon = für die Programm-Taste gibt es ein Programm-Icon (sonst Emoji, z. B. bei URLs). */
+export function autoDoc(key: number, entryType: string, faceIcon: string, faceText: string, appIcon: boolean): OledDoc {
   if (entryType === "none") return normalizeDoc({ text: String(key + 1), textSize: 24, align: "center" });
-  const icon: DocIcon = entryType === "host" ? { kind: "app" } : faceIcon ? { kind: "emoji", char: faceIcon } : null;
-  return normalizeDoc({ icon, iconSize: icon ? 32 : 40, iconY: 4, text: faceText, align: icon ? "left" : "center" });
+  const icon: DocIcon =
+    entryType === "host" && appIcon ? { kind: "app" } : faceIcon ? { kind: "emoji", char: faceIcon } : null;
+  // Pixelschrift 6 px je Zeichen: neben dem 24-px-Icon passen 7, sonst 12; „…“ gibt es in der Schrift nicht
+  const text = wrapText(faceText, icon ? 7 : 12, 3).join("\n").replace(/…/g, ".");
+  return normalizeDoc({ icon, iconSize: 24, iconY: 8, text, align: icon ? "left" : "center" });
 }
 
 export function encodePaint(paint: Uint8Array): string {

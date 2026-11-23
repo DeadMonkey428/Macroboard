@@ -80,8 +80,12 @@ impl OledCache {
     }
 
     /// Editor-Dokumente je Taste (für die Oberfläche).
+    /// Für die Oberfläche: Dokument (Editor) + gesendete Pixel (Vorschau = Board).
     pub fn custom_docs(&self) -> BTreeMap<u8, Value> {
-        self.custom.iter().filter_map(|(k, c)| Some((k.parse().ok()?, c.doc.clone()))).collect()
+        self.custom
+            .iter()
+            .filter_map(|(k, c)| Some((k.parse().ok()?, serde_json::json!({"doc": c.doc, "data": c.data}))))
+            .collect()
     }
 
     /// Was ans Board geht: je Taste mit Display `Some(data)` (set_icon) oder `None` (clear_icon).
@@ -188,7 +192,8 @@ mod tests {
         c.set_custom(1, Some((json!({"text": "Zwei"}), "ZWEI".into())));
         assert_eq!(c.plan(&[0, 1, 2], &config, &Actions::default()),
             vec![(0, Some("EIGEN".into())), (1, Some("ZWEI".into())), (2, None)]);
-        assert_eq!(c.custom_docs().get(&1), Some(&json!({"text": "Zwei"})));
+        // Vorschau braucht die gesendeten Pixel, nicht nur das Dokument (sonst weicht sie vom Board ab)
+        assert_eq!(c.custom_docs().get(&1), Some(&json!({"doc": {"text": "Zwei"}, "data": "ZWEI"})));
         c.set_custom(0, None); // zurück auf automatisch
         assert_eq!(c.plan(&[0], &config, &Actions::default()), vec![(0, Some("AUTO".into()))]);
     }

@@ -11,10 +11,17 @@ describe("normalizeDoc", () => {
   });
 });
 
+describe("Positionen außerhalb des Bildes", () => {
+  it("bleiben beim Laden erhalten (sonst zeigt die Vorschau etwas anderes als das Board)", () => {
+    const d = normalizeDoc({ textX: -100, textY: -30, iconX: -60, iconY: 30 });
+    expect([d.textX, d.textY, d.iconX, d.iconY]).toEqual([-100, -30, -60, 30]);
+  });
+});
+
 describe("freie Textposition und Treffer", () => {
   it("textX/textY sind optional (null = automatisch) und werden begrenzt", () => {
     expect(normalizeDoc(null).textX).toBeNull();
-    expect(normalizeDoc({ textX: 500, textY: -99 })).toMatchObject({ textX: 72, textY: -20 });
+    expect(normalizeDoc({ textX: 500, textY: -999 })).toMatchObject({ textX: 72, textY: -100 });
   });
 
   it("findet Text vor Icon (Text liegt oben), sonst Icon, sonst nichts", () => {
@@ -29,9 +36,23 @@ describe("freie Textposition und Treffer", () => {
 
 describe("autoDoc", () => {
   it("baut das automatische Bild: Programm-Icon / Emoji links + Pixeltext, ohne Belegung die Tastennummer mittig", () => {
-    expect(autoDoc(6, "host", "🚀", "Discord")).toMatchObject({ icon: { kind: "app" }, text: "Discord", font: "pixel", align: "left" });
-    expect(autoDoc(2, "consumer", "🔊", "Lauter")).toMatchObject({ icon: { kind: "emoji", char: "🔊" }, text: "Lauter" });
-    expect(autoDoc(4, "none", "", "—")).toMatchObject({ icon: null, text: "5", align: "center", textSize: 24 });
+    expect(autoDoc(6, "host", "🚀", "Discord", true)).toMatchObject({ icon: { kind: "app" }, text: "Discord", font: "pixel", align: "left" });
+    expect(autoDoc(2, "consumer", "🔊", "Lauter", false)).toMatchObject({ icon: { kind: "emoji", char: "🔊" }, text: "Lauter" });
+    expect(autoDoc(4, "none", "", "—", false)).toMatchObject({ icon: null, text: "5", align: "center", textSize: 24 });
+  });
+
+  it("Programm-Taste ohne Programm-Icon (URL, spotify:, leer) zeigt das Emoji statt einer Lücke", () => {
+    expect(autoDoc(0, "host", "🚀", "Programm wählen", false).icon).toEqual({ kind: "emoji", char: "🚀" });
+  });
+
+  it("bricht Text um, damit er in die Pixelschrift passt (neben Icon 7, sonst 12 Zeichen, höchstens 3 Zeilen)", () => {
+    const withIcon = autoDoc(0, "host", "🚀", "Programm wählen", false).text.split("\n");
+    expect(withIcon.length).toBeLessThanOrEqual(3);
+    for (const l of withIcon) expect(l.length).toBeLessThanOrEqual(7);
+    expect(withIcon.join(" ")).toContain("wählen");
+    const noIcon = autoDoc(0, "combo", "", "Strg Shift Escape Taste", false).text.split("\n");
+    for (const l of noIcon) expect(l.length).toBeLessThanOrEqual(12);
+    expect(noIcon.join("")).not.toContain("…"); // gibt es in der Pixelschrift nicht
   });
 });
 

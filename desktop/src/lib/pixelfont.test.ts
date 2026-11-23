@@ -38,6 +38,16 @@ describe("Pixelschrift 5×8", () => {
     expect(s.some((v) => v)).toBe(true);
   });
 
+  it("zeigt unbekannte Zeichen als ?, nicht als zufällige Codepage-Glyphe", () => {
+    const q = new Uint8Array(W * 40);
+    drawPixelText(q, FONT, "?", 0, 0, 1);
+    for (const ch of ["ñ", "É", "…"]) {
+      const b = new Uint8Array(W * 40);
+      drawPixelText(b, FONT, ch, 0, 0, 1);
+      expect(Array.from(b), ch).toEqual(Array.from(q));
+    }
+  });
+
   it("misst Breite/Höhe (6 px je Zeichen inkl. Abstand, letzter Abstand entfällt)", () => {
     expect(pixelTextSize("Hi", 1)).toEqual({ w: 11, h: 8 });
     expect(pixelTextSize("Hi", 2)).toEqual({ w: 22, h: 16 });
