@@ -16,6 +16,16 @@
   let colors: RGB[] = $state(Array(9).fill([0, 0, 0]));
   let icons: Record<number, string | null> = $state({});
 
+  // Klick in der Vorschau = kurzer Druck (nur Anzeige), damit man den Druck-Effekt sieht
+  function tap(i: number) {
+    const set = (on: boolean) => pressedKeys.update((p) => p.map((v, k) => (k === i ? on : v)));
+    set(true);
+    setTimeout(() => {
+      set(false);
+      releasedAt.update((p) => p.map((v, k) => (k === i ? Date.now() : v)));
+    }, 150);
+  }
+
   // Effekt live nachrechnen – gleiche Formel und gleiche Uhr wie das Board
   onMount(() => {
     let raf = 0;
@@ -74,7 +84,7 @@
       class:down={$pressedKeys[i]}
       class:drop={dropKey === i}
       style="--glow: rgb({c[0]} {c[1]} {c[2]}); --glow-alpha: {Math.max(brightness, 0.08)}"
-      onclick={() => { selected = i; releasedAt.update((p) => p.map((v, k) => (k === i ? Date.now() : v))); /* Druck-Effekt in der Vorschau zeigen */ }}
+      onclick={() => { selected = i; tap(i); }}
     >
       <span class="num">{i + 1}</span>
       {#if displays.has(i)}

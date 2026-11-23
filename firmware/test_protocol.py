@@ -98,7 +98,7 @@ def test_leds_rules():
                 dict(colors=[[1, 2]] + [[0, 0, 0]] * 8),
                 dict(press_color=[1, 2]), dict(press_color=[True, 0, 0]),
                 dict(brightness=True), dict(press_effect="blink"), dict(press_dur=0),
-                dict(press_dur=11), dict(press_dur=True), dict(effect="reactive", press_effect="fade")):
+                dict(press_dur=11), dict(press_dur=True)):
         raises(validate_leds, leds_with(**bad))
     raises(validate_leds, None)
     l = default_config()["leds"]
@@ -127,6 +127,9 @@ def test_old_leds_are_migrated():
     assert pick(validate_leds(old_leds("reactive", None))) == ("off", "fade", [255, 255, 255], 4)
     assert pick(validate_leds(old_leds("ripple", None))) == ("off", "ring", None, 4)
     assert pick(validate_leds(old_leds("ripple", [0, 0, 9]))) == ("off", "ring", [0, 0, 9], 4)
+    # alte App schickt die press_effect-Felder aus get_config einfach mit zurück
+    echoed = dict(old_leds("reactive", [1, 2, 3]), press_effect="glow", press_dur=7)
+    assert pick(validate_leds(echoed)) == ("off", "fade", [1, 2, 3], 7)
 
 
 def test_merge_partial():

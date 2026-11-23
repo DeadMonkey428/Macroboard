@@ -36,7 +36,7 @@
     <h3>Beleuchtung</h3>
     <div class="seg">
       {#each EFFECTS as [k, name]}
-        <button class:active={leds.effect === k} onclick={() => setLeds({ effect: k })}>{name}</button>
+        <button class:active={leds.effect === k} onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
       {/each}
     </div>
     <label>Helligkeit
@@ -54,6 +54,8 @@
       {/each}
     </div>
     <h4>Beim Drücken</h4>
+    <!-- Firmware ≤ 0.8 kennt die Felder nicht und würde die umgedeutete Config falsch speichern -->
+    <div class="press" class:off={tooOld} inert={tooOld}>
     <div class="seg">
       {#each PRESS as [k, name]}
         <button class:active={leds.press_effect === k} onclick={() => setLeds({ press_effect: k })}>{name}</button>
@@ -73,6 +75,7 @@
       <input type="range" min="1" max="10" value={leds.press_dur ?? 4}
         oninput={(e) => setLeds({ press_dur: +e.currentTarget.value })} />
     </label>
+    </div>
     {#if tooOld}
       <p class="hint warn">Die Board-Firmware ist zu alt: Druck-Effekte brauchen Firmware 0.9 – unter ⚙ Einstellungen aktualisieren.</p>
     {/if}
@@ -92,6 +95,7 @@
   .check { flex-direction: row; align-items: center; gap: 6px; }
   .off { opacity: 0.4; }
   h4 { margin: 4px 0 0; font-size: 13px; }
+  .press { display: flex; flex-direction: column; gap: 10px; }
   .hint { margin: 0; }
   .warn { color: var(--warn); }
 </style>

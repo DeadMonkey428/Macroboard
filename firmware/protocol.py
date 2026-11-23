@@ -92,7 +92,8 @@ def _migrate(obj):
 def validate_leds(obj):
     if not isinstance(obj, dict):
         raise ValueError("leds muss ein Objekt sein")
-    if "press_effect" not in obj:
+    # alte App schickt press_effect aus get_config mit zurück – reactive/ripple daher immer umdeuten
+    if "press_effect" not in obj or obj.get("effect") in ("reactive", "ripple"):
         obj = _migrate(obj)
     if obj.get("effect") not in EFFECTS:
         raise ValueError("leds.effect unbekannt")

@@ -17,7 +17,7 @@ export type PressEffect = "glow" | "fade" | "ring" | "cross" | "flash" | "off";
 const WHITE: RGB = [255, 255, 255];
 /** Wie firmware/protocol.py _migrate: alte Config ohne press_effect umdeuten. */
 export function migrateLeds(l: Leds): Leds {
-  if (l.press_effect) return l;
+  if (l.press_effect && l.effect !== "reactive" && l.effect !== "ripple") return l;
   const pc = l.press_color;
   if (l.effect === "reactive") return { ...l, effect: "off", press_effect: "fade", press_color: pc ?? WHITE, press_dur: l.press_dur ?? 4 };
   if (l.effect === "ripple") return { ...l, effect: "off", press_effect: "ring", press_dur: l.press_dur ?? 4 };

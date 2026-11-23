@@ -48,7 +48,7 @@ Regeln:
   - `leds.press_effect`: `"glow"` (leuchtet, solange gedrückt) | `"fade"` (Nachglühen) | `"ring"` (Lichtring über das Board) | `"cross"` (Taste + direkte Nachbarn) | `"flash"` (ganzes Board) | `"off"`.
   - `leds.press_color`: `[r,g,b]` oder `null` (= Bunt: Farbrad, wechselt mit Zeit und Taste).
   - `leds.press_dur`: 1–10, Ausklingzeit = Wert × 0,25 s **ab dem Loslassen**; solange gedrückt, voll an.
-  - Fehlt `press_effect` (Config von Firmware ≤ 0.8, alte App), deutet die Firmware um: `press_color` null → `off`, sonst `glow`; die alten Grundeffekte `"reactive"` → Grundeffekt `off` + `fade`, `"ripple"` → `off` + `ring`. Mit `press_effect` sind `reactive`/`ripple` ein Fehler.
+  - Fehlt `press_effect` (Config von Firmware ≤ 0.8, alte App), deutet die Firmware um: `press_color` null → `off`, sonst `glow`; die alten Grundeffekte `"reactive"` → Grundeffekt `off` + `fade`, `"ripple"` → `off` + `ring`. `reactive`/`ripple` werden auch mit `press_effect` so umgedeutet (eine alte App schickt die Felder aus `get_config` mit zurück). Bekannte Grenze: „beim Drücken nichts“ (`press_color` null) aus einer alten App wird dann zu Bunt.
 - `leds` fehlt in `set_config` → LED-Einstellungen bleiben unverändert. Fehlt `keys` → Belegung bleibt unverändert. So kann die App LED-Vorschau senden, ohne die Belegung mitzuschicken.
 - `combo.codes`: 1–8 Einträge, jeder 4–231 (0x04–0xE7), ohne Doppelte. Höchstens 6 davon außerhalb 224–231 (Modifier).
 - `consumer.code`: 1–1023.
