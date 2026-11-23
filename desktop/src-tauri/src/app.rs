@@ -1,6 +1,8 @@
 //! Zustand der App und Hintergrund-Threads: Board-Verbindung, Autosave, PC-Aktionen.
 //! Alles hier lebt unabhängig vom Fenster (das wird beim Schließen in den Tray zerstört).
 use crate::actions::{self, Action, Actions};
+use crate::audio::AudioMonitor;
+use crate::status::{self, Audio};
 use crate::autosave::{Autosave, Out};
 use crate::board::{self, BoardError, Event, PortInfo, Request};
 use crate::fwupdate;
@@ -44,6 +46,10 @@ pub struct State {
     pub oled_custom: std::collections::BTreeMap<u8, Value>,
     /// Soundboard-Bibliothek (Sounds + Gesamtlautstärke)
     pub sounds: Library,
+    /// Mikro/Lautsprecher stumm? (Windows)
+    pub audio: Audio,
+    /// Status-Licht je Taste (Protokoll v7), auch für die Vorschau
+    pub status_leds: Vec<Option<[u8; 3]>>,
 }
 
 pub struct Shared {
@@ -57,6 +63,9 @@ pub struct Shared {
     sounds_path: PathBuf,
     sounds_dir: PathBuf,
     player: SoundPlayer,
+    audio: AudioMonitor,
+    /// Zuletzt ans Board geschickte Status-Farben; None = nach dem Verbinden neu schicken
+    status_sent: Mutex<Option<Vec<Option<[u8; 3]>>>>,
     rescan: AtomicBool,
     started: Instant,
 }
@@ -78,6 +87,8 @@ impl Shared {
             sounds_dir: actions_path.with_file_name("sounds"),
             sounds_path,
             player: SoundPlayer::start(),
+            audio: AudioMonitor::start(),
+            status_sent: Mutex::new(None),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
             actions_path,
@@ -469,6 +480,7 @@ impl Shared {
             s.oled_slots = hello.map(|h| h.oled_slots.clone()).unwrap_or_default();
             s.proto = hello.map(|h| h.proto);
         }
+        *self.status_sent.lock().unwrap() = None; // Board hat nach Neustart/Trennen keinen Status mehr
         self.emit_state(app);
     }
 
@@ -569,6 +581,13 @@ impl Shared {
         let Some(action) = action else { return };
         let (me, app) = (self.clone(), app.clone());
         thread::spawn(move || {
+            if action.kind == "mic" {
+                if let Err(e) = me.audio.toggle_mic() {
+                    me.report_error(&app, format!("Mikro: {e}"));
+                }
+                me.sync_status(&app); // Licht sofort, nicht erst beim nächsten Takt
+                return;
+            }
             if action.kind == "sound" {
                 if let Err(e) = me.toggle_sound(&action.target) {
                     let name = if action.label.is_empty() { "Sound" } else { &action.label };
@@ -583,9 +602,30 @@ impl Shared {
         });
     }
 
+    /// Status-Licht aus Belegung + Mikro/Lautsprecher-Zustand; bei Änderung an die Oberfläche und (ab v7) ans Board.
+    fn sync_status(&self, app: &AppHandle) {
+        let audio = self.audio.state();
+        let (colors, changed, send) = {
+            let mut s = self.state.lock().unwrap();
+            let colors = status::status_colors(s.config.as_ref().unwrap_or(&Value::Null), &s.actions, audio);
+            let changed = s.audio != audio || s.status_leds != colors;
+            s.audio = audio;
+            s.status_leds = colors.clone();
+            (colors, changed, s.connection == "connected" && s.proto.unwrap_or(0) >= 7)
+        };
+        if changed {
+            self.emit_state(app);
+        }
+        let mut sent = self.status_sent.lock().unwrap();
+        if send && sent.as_ref() != Some(&colors) && self.send(json!({"cmd": "set_status", "colors": colors})).is_some() {
+            *sent = Some(colors);
+        }
+    }
+
     fn timer_loop(&self, app: AppHandle) {
         loop {
             thread::sleep(TIMER_TICK);
+            self.sync_status(&app);
             let outs = self.autosave.lock().unwrap().poll(self.now());
             for out in outs {
                 match out {

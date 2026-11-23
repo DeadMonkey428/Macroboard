@@ -1,5 +1,6 @@
 mod sounds;
 mod status;
+mod audio;
 mod actions;
 mod app;
 mod autosave;
