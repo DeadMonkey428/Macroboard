@@ -267,6 +267,7 @@ if data_port is not None:
     data_port.timeout = 0
     data_port.write_timeout = 0.1  # nie lange blockieren, wenn am PC niemand liest
 lines = protocol.LineBuffer()
+mode = protocol.Mode()  # Test-Modus: nichts an den PC tippen (nur im RAM, nach Neustart aus)
 
 
 def poll_serial():
@@ -278,8 +279,11 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
+        was_test = mode.test
         resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons,
-                                               file_writer)
+                                               file_writer, mode)
+        if mode.test and not was_test:
+            release_all()  # gerade gehaltene Tasten am PC loslassen
         if new is not None:
             apply(new)
             if save:
@@ -313,7 +317,7 @@ last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v4).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v5).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms, signal
@@ -323,6 +327,9 @@ def tick():
 
     if data_port is not None:
         poll_serial()
+        if mode.test and not data_port.connected:
+            mode.test = False  # App weg → nie ein unbemerkt „stummes“ Board
+            print("Test-Modus aus (Datenkanal geschlossen)")
 
     for i, btn in enumerate(buttons):
         state = not btn.value
@@ -334,17 +341,18 @@ def tick():
             pressed_at[i] = clock_ms
         if data_port is not None and data_port.connected:  # nur wenn die PC-App zuhört (DTR)
             data_port.write(protocol.key_event(i, state))
+        # Engine läuft auch im Test-Modus (Zustand bleibt stimmig), nur der PC bekommt nichts
         if state:
             codes, cc = engine.down(i, clock_ms)
-            if codes:
+            if codes and not mode.test:
                 keyboard.press(*codes)
-            if cc is not None:
+            if cc is not None and not mode.test:
                 consumer.press(cc)
         else:
             codes, cc = engine.up(i)
-            if codes:
+            if codes and not mode.test:
                 keyboard.release(*codes)
-            if cc is not None:
+            if cc is not None and not mode.test:
                 consumer.release()
         if i in oleds:
             # Hardware-Invertierung: ein I²C-Befehl (0 ms) statt Neuzeichnen (575 ms gemessen) –
@@ -352,6 +360,8 @@ def tick():
             oled_call(i, lambda o, on: o.invert(on), state)
 
     for cc in engine.repeats(clock_ms):  # gehaltenes Lauter/Leiser erneut antippen
+        if mode.test:
+            continue
         consumer.release()
         consumer.press(cc)
 
