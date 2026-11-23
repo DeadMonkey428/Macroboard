@@ -4,7 +4,14 @@ import json
 
 KEY_COUNT = 9
 MAX_LINE = 2048
-HELLO = {"ok": True, "device": "macroboard", "proto": 4, "fw": "circuitpython-0.7", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 5, "fw": "circuitpython-0.8", "keys": 9}
+
+
+class Mode:
+    """Betriebsart nur im RAM (nie gespeichert): test = Tastendrücke nicht an den PC senden."""
+
+    def __init__(self):
+        self.test = False
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -205,7 +212,7 @@ def _file_cmd(cmd, msg, files):
     return _resp({"ok": True})
 
 
-def handle_line(line, config, time_ms=0, icons=None, files=None):
+def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
     """-> (Antwortzeile, neue Config oder None, dauerhaft speichern?)
     icons: Objekt mit displays, slots, update_mode, reload_pending, show(key, data), save(key, data) -> bool,
     clear(key), set_slots(slots). files: Objekt mit reload_pending, write(path, offset, data) -> Größe,
@@ -223,7 +230,14 @@ def handle_line(line, config, time_ms=0, icons=None, files=None):
         hello["displays"] = list(icons.displays) if icons else []
         hello["oled_slots"] = list(icons.slots) if icons else []
         hello["update_mode"] = bool(icons and icons.update_mode)
+        hello["test_mode"] = bool(mode and mode.test)
         return _resp(hello), None, False
+    if cmd == "set_test_mode":
+        on = msg.get("on")
+        if type(on) is not bool or mode is None:
+            return error_response("on muss true/false sein"), None, False
+        mode.test = on
+        return _resp({"ok": True, "test_mode": on}), None, False
     if cmd in ("set_icon", "clear_icon"):
         try:
             if cmd == "set_icon":

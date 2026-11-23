@@ -168,8 +168,29 @@ def test_linebuffer_too_long():
 def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
-    assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[]) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (4, "circuitpython-0.7")
+    assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
+    assert (HELLO["proto"], HELLO["fw"]) == (5, "circuitpython-0.8")
+
+
+def test_test_mode_switches_and_is_reported_in_hello():
+    from protocol import Mode, handle_line
+    mode = Mode()
+    assert mode.test is False  # nach jedem Start aus
+    resp, new, save = handle_line(b'{"cmd":"set_test_mode","on":true}', default_config(), 0, mode=mode)
+    assert (json.loads(resp), new, save, mode.test) == ({"ok": True, "test_mode": True}, None, False, True)
+    assert json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 0, mode=mode)[0])["test_mode"] is True
+    handle_line(b'{"cmd":"set_test_mode","on":false}', default_config(), 0, mode=mode)
+    assert mode.test is False
+
+
+def test_test_mode_rejects_bad_input():
+    from protocol import Mode, handle_line
+    mode = Mode()
+    for line in (b'{"cmd":"set_test_mode","on":1}', b'{"cmd":"set_test_mode"}'):
+        r = json.loads(handle_line(line, default_config(), 0, mode=mode)[0])
+        assert r["ok"] is False and mode.test is False
+    # Aufrufer ohne Mode-Objekt (z. B. Testwerkzeug): Fehler statt Absturz
+    assert json.loads(handle_line(b'{"cmd":"set_test_mode","on":true}', default_config())[0])["ok"] is False
 
 
 def test_get_config():
@@ -258,7 +279,7 @@ def icon_cmd(icons, msg):
 def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
-    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (4, [0, 8], [0, 1, 8], True)
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (5, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
     assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 
