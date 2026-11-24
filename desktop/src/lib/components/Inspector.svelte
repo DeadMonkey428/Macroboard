@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Editor unter dem Board: Kopf mit Taste + Reiter, links die drei Gesten, rechts die Aktion. Reiter „Licht“ = LedPanel.
+  // Editor unter dem Board: Kopf mit Taste + Reiter, links die drei Gesten, rechts die Aktion. Reiter â€žLichtâ€œ = LedPanel.
   import { appState, current, keyLayout, view } from "$lib/store";
   import { entryAt, slotId, type Gesture } from "$lib/keymap";
   import { keyFace, keyGlyph } from "$lib/labels";
@@ -19,7 +19,7 @@
     if (e.type === "combo") return "Kombination";
     if (e.type === "consumer") return e.code === 402 ? "Programm" : "Medien";
     if (e.type === "layer") return "Ebene 2";
-    if (e.type === "host") return ({ sound: "Sound", mic: "Medien", macro: "Makro", text: "Text", web: "Webseite", system: "System" } as Record<string, string>)[a?.kind ?? ""] ?? "Programm";
+    if (e.type === "host") return ({ sound: "Sound", mic: "Medien", macro: "Makro", text: "Text", web: "Webseite", system: "System", toggle: "Umschalten" } as Record<string, string>)[a?.kind ?? ""] ?? "Programm";
     return "Antippen zum Belegen";
   }
 </script>
@@ -28,7 +28,7 @@
   <span class="kc">{index + 1}<i style="background: rgb({led[0]} {led[1]} {led[2]})"></i></span>
   <div style="flex:1;min-width:0">
     <div class="insp-title">Taste {index + 1}</div>
-    <div class="ctx-sub">{$current.profile?.name ?? "Standard"}{v8 ? ` · Ebene ${$current.layer + 1}` : ""}</div>
+    <div class="ctx-sub">{$current.profile?.name ?? "Standard"}{v8 ? ` Â· Ebene ${$current.layer + 1}` : ""}</div>
   </div>
   <div class="seg" role="tablist" aria-label="Bereich">
     <button role="tab" class:is-on={tab === "key"} aria-selected={tab === "key"} onclick={() => (tab = "key")}>Belegung</button>
@@ -55,7 +55,7 @@
               <span class="chevr"><Icon name="chev" /></span>
             </button>
           {/each}
-          <p class="hint">Halten: ab 0,4 s gedrückt. Doppelt: zweimal innerhalb 0,25 s.</p>
+          <p class="hint">Halten: ab 0,4 s gedrÃ¼ckt. Doppelt: zweimal innerhalb 0,25 s.</p>
         </div>
       {/if}
       <KeyEditor {index} {onopensounds} />

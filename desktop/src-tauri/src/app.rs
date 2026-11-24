@@ -63,6 +63,8 @@ pub struct State {
     pub last_exe: Option<String>,
     /// Live-Anzeige je OLED-Taste (v8)
     pub oled_live: std::collections::BTreeMap<u8, Widget>,
+    /// Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (nur RAM)
+    pub toggles: status::Toggles,
 }
 
 impl State {
@@ -504,8 +506,13 @@ impl Shared {
             s.displays
                 .iter()
                 .map(|&k| {
+                    let tog = actions.keys.get(&k.to_string()).filter(|_| map["keys"][k as usize]["type"] == "host").and_then(|a| {
+                        let on = status::toggle_on(a, &k.to_string(), s.audio, &s.toggles)?;
+                        Some(oled_live::toggle_label(&a.states.get(on as usize)?.label, on))
+                    });
                     let img = match (s.oled_live.get(&k), &info) {
                         (Some(w), Some(i)) => Some(oled_live::render(*w, i)),
+                        _ if tog.is_some() => tog,
                         _ if status::is_mic_key(map, actions, k as usize) && s.audio.mic == Some(true) => Some(oled_live::mic_muted()),
                         _ => None,
                     };
@@ -843,10 +850,21 @@ impl Shared {
         };
         let Some(action) = action else { return };
         let (me, app) = (self.clone(), app.clone());
-        thread::spawn(move || me.run_action(&app, &action));
+        thread::spawn(move || me.run_action(&app, &slot, &action));
     }
 
-    fn run_action(&self, app: &AppHandle, action: &Action) {
+    /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
+    pub fn flip_toggle(&self, app: &AppHandle, slot: &str) {
+        {
+            let mut s = self.state.lock().unwrap();
+            let v = s.toggles.entry(slot.to_string()).or_insert(false);
+            *v = !*v;
+        }
+        self.sync_status(app);
+        self.emit_state(app);
+    }
+
+    fn run_action(&self, app: &AppHandle, slot: &str, action: &Action) {
         let label = |fallback: &str| if action.label.is_empty() { fallback.to_string() } else { action.label.clone() };
         let r = match action.kind.as_str() {
             "mic" => {
@@ -859,6 +877,18 @@ impl Shared {
             "text" => {
                 let enter = if action.args == "enter" { "\n" } else { "" };
                 macros::type_text(&format!("{}{enter}", action.target)).map_err(|e| format!("{}: {e}", label("Text")))
+            }
+            "toggle" if action.target == "mic" => {
+                let r = self.audio.toggle_mic().map(drop).map_err(|e| format!("Mikro: {e}"));
+                self.sync_status(app);
+                r
+            }
+            "toggle" => {
+                let r = self.run_macro(&action.steps).map_err(|e| format!("{}: {e}", label("Umschalten")));
+                if r.is_ok() {
+                    self.flip_toggle(app, slot);
+                }
+                r
             }
             "system" => actions::plan_system(&action.target).and_then(actions::run_system).map_err(|e| format!("{}: {e}", label("System"))),
             _ => actions::plan_launch(action).and_then(|l| actions::run(&l)).map_err(|e| format!("{}: {e}", label(&action.target))),
@@ -892,7 +922,7 @@ impl Shared {
         let (colors, changed, send) = {
             let mut s = self.state.lock().unwrap();
             let (map, actions) = s.active_map();
-            let colors = status::status_colors(map, actions, audio);
+            let colors = status::status_colors(map, actions, audio, &s.toggles);
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
             s.status_leds = colors.clone();

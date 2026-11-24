@@ -367,3 +367,9 @@ textarea.input{height:auto;min-height:72px;padding:8px 10px;resize:vertical;line
 .snack .ico{width:14px;height:14px}
 .ctx-catch,.ctx-menu{position:fixed}
 .ctx-menu{max-height:calc(100vh - 16px);overflow:auto}
+.tog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tog-state{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface-2)}
+.tog-state.is-on{border:2px solid var(--accent);padding:9px}
+.tog-h{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--text-dim)}
+.tog-h i{width:12px;height:12px;border-radius:50%}
+.sw-sm{width:20px;height:20px}

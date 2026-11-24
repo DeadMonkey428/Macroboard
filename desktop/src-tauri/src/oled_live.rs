@@ -201,6 +201,25 @@ fn meter(c: &mut Canvas, label: &str, v: Option<f32>, muted: bool) {
     c.rect(1, 36, (W as i32 - 2) * pct / 100, 3);
 }
 
+/// Umschalt-Taste: Beschriftung des aktuellen Zustands, Zustand B weiß hinterlegt.
+pub fn toggle_label(text: &str, on: bool) -> Vec<u8> {
+    let mut c = Canvas::new();
+    let t = text.trim();
+    if t.chars().count() <= 6 {
+        c.center(t, 13, 2);
+    } else {
+        let lines = wrap(t, 3);
+        let top = (H as i32 - lines.len() as i32 * 11) / 2 + 1;
+        for (n, l) in lines.iter().enumerate() {
+            c.center(l, top + n as i32 * 11, 1);
+        }
+    }
+    if on {
+        c.invert();
+    }
+    c.pages()
+}
+
 /// Mikro-Taste, solange stumm: weiß hinterlegt, gut sichtbar.
 pub fn mic_muted() -> Vec<u8> {
     let mut c = Canvas::new();
@@ -268,6 +287,14 @@ mod tests {
         assert_eq!(wrap("a b c d e f g h i j k l m n o p q r s t u v w x y z", 2).len(), 2);
         assert!(wrap("one two three four five six seven", 1)[0].ends_with('.'));
         assert!(wrap("", 2).is_empty());
+    }
+
+    #[test]
+    fn toggle_label_zeigt_text_und_kehrt_bei_b_um() {
+        let a = toggle_label("Live", false);
+        assert!(lit(&a) > 20 && lit(&a) < 360 * 8 / 4);
+        assert_eq!(lit(&toggle_label("Live", true)), 360 * 8 - lit(&a));
+        assert!(lit(&toggle_label("Aufnahme läuft gerade", false)) > 20); // lang: kleiner, umgebrochen
     }
 
     #[test]

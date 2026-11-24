@@ -55,3 +55,10 @@ describe("Test-Modus: neue Arten", () => {
     expect(isAppEntry({ type: "host" }, a("system", "lock"))).toBe(false);
   });
 });
+
+describe("Test-Modus: Umschalt-Taste", () => {
+  it("nennt beide Zustände", () => {
+    const states = [{ label: "An", color: [0, 0, 0] as [number, number, number] }, { label: "Aus", color: [0, 0, 0] as [number, number, number] }];
+    expect(describeAction({ type: "host" }, { kind: "toggle", target: "keys", args: "", label: "", states })).toBe("Umschalten: An ↔ Aus");
+  });
+});

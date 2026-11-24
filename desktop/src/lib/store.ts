@@ -45,11 +45,17 @@ export interface Sound {
 
 export interface Action {
   /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID), macro = Schritte */
-  kind: "open" | "sound" | "mic" | "macro" | "text" | "web" | "system";
+  kind: "open" | "sound" | "mic" | "macro" | "text" | "web" | "system" | "toggle";
   target: string;
   args: string;
   label: string;
   steps?: Step[];
+  /** Umschalt-Taste: Zustand A und B */
+  states?: ToggleState[];
+}
+export interface ToggleState {
+  label: string;
+  color: [number, number, number];
 }
 
 export interface AppState {
@@ -84,6 +90,8 @@ export interface AppState {
   last_exe: string | null;
   /** Live-Anzeige je OLED-Taste (v8) */
   oled_live: Record<string, LiveWidget>;
+  /** Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (je Slot) */
+  toggles: Record<string, boolean>;
 }
 
 export type LiveWidget = "clock" | "cpu" | "volume" | "song";

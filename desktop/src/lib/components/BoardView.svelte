@@ -3,8 +3,8 @@
   import { onMount } from "svelte";
   import { appState, clearKeyAt, copyKey, copyKeyTo, current, keyClip, keyLayout, oledEditor, oledLive, pasteKey, pressedKeys, releasedAt, swapKey, undo, view } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
-  import { keyFace, keyGlyph } from "$lib/labels";
-  import { entryAt, type Gesture } from "$lib/keymap";
+  import { keyFace, keyGlyph, toggleOn } from "$lib/labels";
+  import { entryAt, slotId, type Gesture } from "$lib/keymap";
   import { iconFor } from "$lib/icons";
   import { oledPreview } from "$lib/oledSync";
   import { H, W } from "$lib/oled";
@@ -190,7 +190,8 @@
     {#each Array(9) as _, i}
       {@const entry = $current.entry(i)}
       {@const action = $current.action(i)}
-      {@const face = keyFace(entry, action, $keyLayout)}
+      {@const tog = $appState ? toggleOn($appState, slotId(i, $current.layer, $current.gesture), action) : null}
+      {@const face = tog === null ? keyFace(entry, action, $keyLayout) : { icon: "", text: action?.states?.[+tog]?.label ?? "" }}
       {@const full = ($current.layer ? $current.map.layer : $current.map.keys)?.[i]}
       {@const c = colors[i]}
       {@const showOled = displays.has(i) && plainView}

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Action {
-    /// open | sound | mic | macro
+    /// open | sound | mic | macro | text | web | system | toggle
     pub kind: String,
     #[serde(default)]
     pub target: String,
@@ -19,6 +19,17 @@ pub struct Action {
     /// Makro-Schritte; leer weggelassen, damit bestehende Tasten-„Gesichter“ (OLED) gleich bleiben
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<crate::macros::Step>,
+    /// Umschalt-Taste (kind "toggle"): Zustand A und B
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<ToggleState>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ToggleState {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub color: [u8; 3],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

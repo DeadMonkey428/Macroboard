@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyFace, keyGlyph } from "./labels";
+import { keyFace, keyGlyph, toggleOn } from "./labels";
 
 describe("keyFace", () => {
   it("zeigt Kombination, Medientaste und Nichts", () => {
@@ -63,5 +63,19 @@ describe("Text, Webseite, System", () => {
     expect(keyGlyph({ type: "host" }, a("web", "x"))).toBe("globe");
     expect(keyGlyph({ type: "host" }, a("system", "sleep"))).toBe("moon");
     expect(keyGlyph({ type: "host" }, a("system", "taskmgr"))).toBe("window");
+  });
+});
+
+describe("Umschalt-Taste", () => {
+  const st = [{ label: "Mikro an", color: [0, 200, 0] as [number, number, number] }, { label: "Stumm", color: [255, 0, 0] as [number, number, number] }];
+  const t = (target: string) => ({ kind: "toggle" as const, target, args: "", label: "", states: st });
+  it("zeigt den aktuellen Zustand", () => {
+    expect(keyGlyph({ type: "host" }, t("mic"))).toBe("toggle");
+    expect(keyFace({ type: "host" }, t("mic"))).toEqual({ icon: "🔁", text: "Mikro an" });
+    expect(toggleOn({ audio: { mic: true, speaker: null }, toggles: {} }, "3", t("mic"))).toBe(true);
+    expect(toggleOn({ audio: { mic: null, speaker: null }, toggles: {} }, "3", t("mic"))).toBeNull();
+    expect(toggleOn({ audio: { mic: true, speaker: null }, toggles: { "3": true } }, "3", t("keys"))).toBe(true);
+    expect(toggleOn({ audio: { mic: true, speaker: null }, toggles: {} }, "3", t("keys"))).toBe(false);
+    expect(toggleOn({ audio: { mic: true, speaker: null }, toggles: {} }, "3", { kind: "mic", target: "", args: "", label: "" })).toBeNull();
   });
 });

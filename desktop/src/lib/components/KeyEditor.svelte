@@ -4,7 +4,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { appState, current, keyLayout, lastError, oledEditor, setSlot, setSlotAction, view, type Action, type LiveWidget, type PlainEntry, type Step } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
-  import { SYSTEM, keyGlyph } from "$lib/labels";
+  import { SYSTEM, keyGlyph, toggleOn } from "$lib/labels";
+  import { slotId } from "$lib/keymap";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, isMacroKey, isMicKey, isSoundKey, type App } from "$lib/apps";
   import SoundLibrary from "./SoundLibrary.svelte";
@@ -121,7 +122,7 @@
     setEntry(e);
   }
   /** Text / Webseite / System: Aktion sofort anlegen, Inhalt im Editor darunter. */
-  type HostKind = "text" | "web" | "system";
+  type HostKind = "text" | "web" | "system" | "toggle";
   const kind = $derived(entry.type === "host" ? action?.kind : undefined);
   function pickKind(k: HostKind) {
     cancelRecording();
@@ -129,8 +130,59 @@
     macroTab = false;
     if (kind === k) return;
     if (entry.type !== "host") setEntry({ type: "host" });
+    if (k === "toggle") return setAction(index, { kind: k, target: "mic", args: "", label: "", states: structuredClone(TOGGLE_DEFAULT) });
     setAction(index, { kind: k, target: "", args: k === "web" ? "tab" : "", label: "" });
   }
+
+  // --- Umschalt-Taste ---
+  const TOGGLE_DEFAULT = [{ label: "Mikro an", color: [34, 197, 94] as [number, number, number] }, { label: "Stumm", color: [239, 68, 68] as [number, number, number] }];
+  const SWATCHES = ["#22c55e", "#ef4444", "#f59e0b", "#3b82f6", "#a855f7", "#ec4899", "#ffffff"];
+  const hex = (c: number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+  const slot = $derived(slotId(index, $current.layer, $current.gesture));
+  const togNow = $derived($appState ? toggleOn($appState, slot, action) : null);
+  function saveToggle(change: Partial<Action>) {
+    if (entry.type !== "host") setEntry({ type: "host" });
+    const base = action?.kind === "toggle" ? action : { kind: "toggle" as const, target: "mic", args: "", label: "", states: structuredClone(TOGGLE_DEFAULT) };
+    setAction(index, { ...base, ...change });
+  }
+  function setState(z: number, change: { label?: string; color?: [number, number, number] }) {
+    const states = structuredClone(action?.states ?? TOGGLE_DEFAULT);
+    states[z] = { ...states[z], ...change };
+    saveToggle({ states });
+  }
+  let togRec = $state(false);
+  let togCodes: number[] = $state([]);
+  const togRecorder = new Recorder((codes) => saveToggle({ steps: [{ keys: codes }] }));
+  function togKey(e: KeyboardEvent) {
+    if (togRecorder.key(e.type as "keydown" | "keyup", e.code, e.repeat)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    togCodes = togRecorder.codes;
+    if (!togRecorder.active) togStop();
+  }
+  function togStop() {
+    togRec = false;
+    window.removeEventListener("keydown", togKey, true);
+    window.removeEventListener("keyup", togKey, true);
+  }
+  function togStart() {
+    togRecorder.start();
+    togRec = true;
+    togCodes = [];
+    window.addEventListener("keydown", togKey, true);
+    window.addEventListener("keyup", togKey, true);
+  }
+  $effect(() => {
+    index;
+    $view;
+    return () => {
+      togRecorder.cancel();
+      togStop();
+    };
+  });
+  const togKeys = $derived(action?.steps?.[0] && "keys" in action.steps[0] ? action.steps[0].keys : []);
   function saveAs(k: HostKind, change: Partial<Action> = {}) {
     if (entry.type !== "host") setEntry({ type: "host" });
     setAction(index, { kind: k, target: k === "text" ? target : target.trim(), args, label: label.trim(), ...change });
@@ -188,6 +240,7 @@
     { label: "Text", icon: "text", on: other && kind === "text", show: true, pick: () => pickKind("text") },
     { label: "Webseite", icon: "globe", on: other && kind === "web", show: true, pick: () => pickKind("web") },
     { label: "System", icon: "power", on: other && kind === "system", show: true, pick: () => pickKind("system") },
+    { label: "Umschalten", icon: "toggle", on: other && kind === "toggle", show: true, pick: () => pickKind("toggle") },
     { label: "Sounds", icon: "music", on: !recording && sound, show: true,
       pick: () => { cancelRecording(); macroTab = false; soundTab = true; } },
     { label: "Makro", icon: "macro", on: !recording && macro, show: v8,
@@ -295,6 +348,52 @@
       {/each}
     </div>
     {#if !action?.target}<div class="info"><Icon name="info" />Wähle, was die Taste am PC tun soll.</div>{/if}
+  {:else if kind === "toggle"}
+    {@const states = action?.states ?? TOGGLE_DEFAULT}
+    <div class="card">
+      <div class="sec-h">Schaltet
+        <button class="tip" aria-label="Hilfe zu Umschalten" data-tip="Jeder Druck wechselt zwischen A und B. LED und Display zeigen den Zustand. Beim Mikrofon ist es der echte Windows-Zustand – auch wenn du in Discord oder Windows selbst klickst."><Icon name="info" /></button>
+      </div>
+      <div class="seg" role="group" aria-label="Was wird umgeschaltet" style="align-self:flex-start">
+        <button class:is-on={action?.target === "mic"} aria-pressed={action?.target === "mic"} onclick={() => saveToggle({ target: "mic", steps: [] })}>Mikrofon</button>
+        <button class:is-on={action?.target !== "mic"} aria-pressed={action?.target !== "mic"} disabled={!v8} title={v8 ? "" : "Ab Firmware 0.11"}
+          onclick={() => saveToggle({ target: "keys" })}>Tasten-Kombination</button>
+      </div>
+      {#if action?.target !== "mic"}
+        <button class="combo" class:is-rec={togRec} onclick={togRec ? () => { togRecorder.stop(); togStop(); } : togStart}>
+          {#if togRec}
+            {togCodes.length ? comboLabel(togCodes, $keyLayout) : "Drücke jetzt die Kombination …"}
+          {:else if togKeys.length}
+            {#each chips(comboLabel(togKeys, $keyLayout)) as k, i}{#if i}<span class="plus">+</span>{/if}<span class="kbd">{k}</span>{/each}
+          {:else}
+            Kombination drücken, z. B. Strg+Shift+M für Discord stumm
+          {/if}
+        </button>
+      {/if}
+      <div class="tog-grid">
+        {#each states as st, z}
+          {@const now = togNow === (z === 1)}
+          <div class="tog-state" class:is-on={now}>
+            <div class="tog-h"><i style="background: {hex(st.color)}"></i>{z ? "Zustand B" : "Zustand A"}
+              {#if now}<span class="act" style="margin-left:auto"><i></i>jetzt</span>{/if}</div>
+            <input class="input" style="flex:none" aria-label="Beschriftung {z ? 'B' : 'A'}" value={st.label} onchange={(e) => setState(z, { label: e.currentTarget.value })} />
+            <div class="swatches">
+              {#each SWATCHES as h}
+                <button class="sw sw-sm" class:is-on={hex(st.color) === h} style="background: {h}" aria-label="Farbe {h}" onclick={() => setState(z, { color: rgb(h) })}></button>
+              {/each}
+              <input type="color" aria-label="Eigene Farbe {z ? 'B' : 'A'}" value={hex(st.color)} oninput={(e) => setState(z, { color: rgb(e.currentTarget.value) })} />
+            </div>
+          </div>
+        {/each}
+      </div>
+      {#if action?.target !== "mic"}
+        <div class="row">
+          <button class="btn btn-sm" onclick={() => invoke("flip_toggle", { slot })}><Icon name="toggle" />Zustand wechseln</button>
+          <span class="ctx-sub">Wenn Board und Programm nicht mehr zusammenpassen.</span>
+        </div>
+      {/if}
+      {#if $current.gesture !== "tap"}<div class="info"><Icon name="info" />LED und Display zeigen den Zustand nur bei „Tippen“.</div>{/if}
+    </div>
   {:else if isAppEntry(entry, action)}
     <div class="card">
       <div class="grid-4">

@@ -53,6 +53,7 @@ export function keyFace(entry: PlainEntry, action?: Action, layout?: Map<string,
       if (action?.kind === "macro") return { icon: "🧩", text: action.label || "Makro" };
       if (action?.kind === "sound") return { icon: "🔊", text: action.label || "Sound" };
       if (action?.kind === "mic") return { icon: "🎤", text: "Mikro" };
+      if (action?.kind === "toggle") return { icon: "🔁", text: action.label || action.states?.[0]?.label || "Umschalten" };
       if (action?.kind === "text") return { icon: "💬", text: action.label || short(action.target) || "Text" };
       if (action?.kind === "web") return { icon: "🌐", text: action.label || hostOf(action.target) || "Webseite" };
       if (action?.kind === "system") {
@@ -99,10 +100,22 @@ export function keyGlyph(entry: PlainEntry, action?: Action): string {
       if (action?.kind === "mic") return "mic";
       if (action?.kind === "macro") return "macro";
       if (action?.kind === "text") return "text";
+      if (action?.kind === "toggle") return "toggle";
       if (action?.kind === "web") return "globe";
       if (action?.kind === "system") return SYSTEM.find(([id]) => id === action.target)?.[2] ?? "power";
       return action?.target.includes("://") ? "globe" : "rocket";
     default:
       return "none";
   }
+}
+
+/** Zustand einer Umschalt-Taste: Mikrofon = Windows-Zustand, sonst das Gedächtnis der App; null = keine/unbekannt. */
+export function toggleOn(
+  s: { audio: { mic: boolean | null; speaker?: boolean | null }; toggles?: Record<string, boolean> },
+  slot: string,
+  action?: Action,
+): boolean | null {
+  if (action?.kind !== "toggle") return null;
+  if (action.target === "mic") return s.audio.mic;
+  return s.toggles?.[slot] ?? false;
 }
