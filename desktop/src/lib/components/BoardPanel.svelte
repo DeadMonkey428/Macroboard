@@ -1,9 +1,12 @@
 <script lang="ts">
+  // Optionen: Board/Firmware, OLED-Plätze, Sicherung, Darstellung, Autostart.
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { ask, open, save } from "@tauri-apps/plugin-dialog";
   import { appState, lastError } from "$lib/store";
+  import { THEMES, theme } from "$lib/theme";
+  import Icon from "./Icon.svelte";
 
   // --- Firmware ---
   let bundled: string | null = $state(null);
@@ -90,8 +93,6 @@
     }
   }
 
-  // --- Autostart ---
-  let autostart = $state(false);
   // --- Sicherung ---
   let backupMsg = $state("");
   const FILTER = [{ name: "MacroBoard-Sicherung", extensions: ["json"] }];
@@ -108,90 +109,82 @@
     if (ok) invoke<string>("import_backup", { path }).then((m) => (backupMsg = m), (e) => lastError.set(String(e)));
   }
 
+  // --- Autostart ---
+  let autostart = $state(false);
   async function toggleAutostart() {
     await invoke("set_autostart", { on: !autostart });
     autostart = await invoke<boolean>("get_autostart");
   }
 </script>
 
-<section>
-  <h3>Board</h3>
-  <div class="row">
-    <span>Firmware</span>
-    <span class="mono">{board ?? "—"}</span>
+<div class="set-card">
+  <div class="set-sec">
+    <div class="sec-h">Board</div>
+    <div class="kv"><span>Firmware auf dem Board</span><code>{board ?? "—"}</code></div>
+    {#if bundled}<div class="kv"><span>In der App</span><code>{bundled}</code></div>{/if}
+    {#if progress}
+      <div class="fw-bar" role="progressbar" aria-valuenow={progress.done} aria-valuemax={progress.total}>
+        <span style="width: {(progress.done / Math.max(1, progress.total)) * 100}%"></span>
+      </div>
+    {:else}
+      <div class="row">
+        {#if board && !outdated}<span class="ok-chip"><Icon name="check" />Aktuell</span>{/if}
+        <button class="btn" class:btn-primary={outdated} style="margin-left:auto" disabled={!bundled} onclick={update}>
+          <Icon name="upload" />{outdated ? "Firmware aktualisieren" : "Firmware neu aufspielen"}
+        </button>
+        <button class="tip" aria-label="Hilfe zur Firmware" data-tip="Läuft das Board nicht mehr: abstecken, Taste 1 halten und einstecken (LEDs pulsieren gelb), dann hier aktualisieren – die App kopiert die Firmware direkt aufs Laufwerk."><Icon name="info" /></button>
+      </div>
+    {/if}
+    {#if message}<p class="hint ok-text">{message}</p>{/if}
   </div>
-  {#if bundled}
-    <div class="row">
-      <span>In der App</span>
-      <span class="mono">{bundled}</span>
+
+  {#if $appState?.connection === "connected"}
+    <div class="set-sec">
+      <div class="sec-h">OLED-Displays</div>
+      <div class="row" style="align-items:flex-start;gap:20px;flex-wrap:wrap">
+        <div class="mini-board">
+          {#each Array(9) as _, k}
+            <label class="mini" class:is-found={$appState?.displays.includes(k)}>
+              <input type="checkbox" checked={slots.includes(k)} disabled={!canSlots} onchange={(e) => toggle(k, e.currentTarget)} />{k + 1}
+            </label>
+          {/each}
+        </div>
+        <div class="sec" style="flex:1;min-width:220px">
+          <div class="ctx-sub">Tasten anhaken, an denen ein Display steckt. Grün umrandet = erkannt.</div>
+          <div class="warn-line"><Icon name="warn" />Ein angehakter leerer Platz legt alle Displays lahm – dann Haken entfernen, übernehmen und Board ab- und anstecken.</div>
+          {#if !canSlots}<p class="hint">Braucht Firmware mit Protokoll v4 im Normalbetrieb.</p>{/if}
+          <button class="btn btn-primary" style="align-self:flex-start" disabled={!canSlots || !changed} onclick={applySlots}>Übernehmen</button>
+        </div>
+      </div>
     </div>
   {/if}
-  {#if progress}
-    <progress max={progress.total} value={progress.done}></progress>
-  {:else}
-    <button class:primary={outdated} disabled={!bundled} onclick={update}>
-      {outdated ? "⬆ Firmware aktualisieren" : "Firmware neu aufspielen"}
-    </button>
-  {/if}
-  {#if message}<p class="hint ok">{message}</p>{/if}
-  <p class="hint">
-    Läuft das Board nicht mehr: abstecken, <b>Taste 1 halten</b> und einstecken (LEDs pulsieren gelb), dann hier
-    aktualisieren – die App kopiert die Firmware dann direkt aufs Laufwerk.
-  </p>
-</section>
 
-{#if $appState?.connection === "connected"}
-  <section>
-    <h3>OLED-Displays</h3>
-    <div class="slots">
-      {#each Array(9) as _, k}
-        <label class="slot" class:found={$appState?.displays.includes(k)}>
-          <input type="checkbox" checked={slots.includes(k)} disabled={!canSlots} onchange={(e) => toggle(k, e.currentTarget)} />
-          {k + 1}
-        </label>
+  <div class="set-sec">
+    <div class="sec-h">Sicherung</div>
+    <div class="row wrap">
+      <button class="btn" onclick={exportBackup}><Icon name="save" />Exportieren …</button>
+      <button class="btn" onclick={importBackup}><Icon name="folder" />Importieren …</button>
+    </div>
+    {#if backupMsg}<p class="hint ok-text">{backupMsg}</p>{/if}
+    <div class="ctx-sub">Eine Datei mit Belegung, Beleuchtung, Profilen, Makros, OLED-Bildern und Sounds – für ein zweites Board oder einen neuen PC.</div>
+  </div>
+
+  <div class="set-sec">
+    <div class="sec-h">Darstellung</div>
+    <div class="seg" role="group" aria-label="Farbschema" style="flex-wrap:wrap;height:auto;align-self:flex-start">
+      {#each THEMES as [k, name, dot]}
+        <button class:is-on={$theme === k} aria-pressed={$theme === k} onclick={() => theme.set(k)}><span class="tdot" style="background: {dot}"></span>{name}</button>
       {/each}
     </div>
-    <p class="hint warn">
-      ⚠ Nur Tasten anhaken, an denen wirklich ein Display steckt. Ein leerer Platz legt die Displays am
-      Multiplexer lahm (Board läuft weiter) – dann Haken entfernen, übernehmen und Board ab- und anstecken.
-      Grün umrandet = Display erkannt.
-    </p>
-    {#if !canSlots}<p class="hint">Braucht Firmware mit Protokoll v4 im Normalbetrieb.</p>{/if}
-    <button class="primary" disabled={!canSlots || !changed} onclick={applySlots}>Übernehmen</button>
-  </section>
-{/if}
-
-<section>
-  <h3>Sicherung</h3>
-  <div class="buttons">
-    <button onclick={exportBackup}>💾 Exportieren …</button>
-    <button onclick={importBackup}>📂 Importieren …</button>
   </div>
-  {#if backupMsg}<p class="hint ok">{backupMsg}</p>{/if}
-  <p class="hint">Eine Datei mit allem: Belegung, Beleuchtung, Profile, Makros, OLED-Bilder und Sounds – für ein zweites Board oder einen neuen PC.</p>
-</section>
 
-<section>
-  <label class="check">
-    <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
-    Mit Windows starten (im Tray)
-  </label>
-</section>
+  <div class="set-sec">
+    <label class="check"><input type="checkbox" checked={autostart} onchange={toggleAutostart} />Mit Windows starten (im Tray)</label>
+  </div>
+</div>
 
 <style>
-  section { display: flex; flex-direction: column; gap: 8px; }
-  .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-dim); }
-  .mono { font-family: var(--font-mono); color: var(--text); }
-  progress { width: 100%; accent-color: var(--accent); }
-  .slots { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
-  .slot {
-    display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px;
-    padding: 4px 0; border-radius: 6px; background: var(--surface); border: 1px solid var(--border);
-  }
-  .slot.found { border-color: var(--ok); }
-  .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
-  .warn { color: var(--warn); }
-  .ok { color: var(--ok); }
-  .hint { margin: 0; }
-  .buttons { display: flex; gap: 8px; }
+  .fw-bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
+  .fw-bar span { display: block; height: 100%; background: var(--accent-grad); transition: width 0.3s; }
+  .mini input { margin: 0; accent-color: var(--accent); }
 </style>

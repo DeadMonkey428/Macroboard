@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyFace } from "./labels";
+import { keyFace, keyGlyph } from "./labels";
 
 describe("keyFace", () => {
   it("zeigt Kombination, Medientaste und Nichts", () => {
@@ -26,5 +26,27 @@ describe("keyFace", () => {
     expect(keyFace({ type: "host" }, { ...a, target: "shell:AppsFolder\\{6D809377-6AF0}\\7-Zip\\7zFM.exe" }).text).toBe("7zFM");
     expect(keyFace({ type: "host" }, { ...a, target: "calc.exe" })).toEqual({ icon: "🧮", text: "Rechner" });
     expect(keyFace({ type: "host" }, { ...a, target: "ms-settings:" })).toEqual({ icon: "⚙", text: "Einstellungen" });
+  });
+});
+
+describe("keyGlyph", () => {
+  const act = (kind: "open" | "sound" | "mic" | "macro", target = "") => ({ kind, target, args: "", label: "" });
+  it("wählt das SVG-Icon nach Art der Belegung", () => {
+    expect(keyGlyph({ type: "none" })).toBe("none");
+    expect(keyGlyph({ type: "combo", codes: [4] })).toBe("kbd");
+    expect(keyGlyph({ type: "layer" })).toBe("layer");
+    expect(keyGlyph({ type: "consumer", code: 205 })).toBe("playpause");
+    expect(keyGlyph({ type: "consumer", code: 181 })).toBe("next");
+    expect(keyGlyph({ type: "consumer", code: 182 })).toBe("prev");
+    expect(keyGlyph({ type: "consumer", code: 233 })).toBe("volup");
+    expect(keyGlyph({ type: "consumer", code: 234 })).toBe("voldown");
+    expect(keyGlyph({ type: "consumer", code: 226 })).toBe("mute");
+    expect(keyGlyph({ type: "consumer", code: 402 })).toBe("rocket");
+    expect(keyGlyph({ type: "host" }, act("sound", "x"))).toBe("music");
+    expect(keyGlyph({ type: "host" }, act("mic"))).toBe("mic");
+    expect(keyGlyph({ type: "host" }, act("macro"))).toBe("macro");
+    expect(keyGlyph({ type: "host" }, act("open", "https://x.ch"))).toBe("globe");
+    expect(keyGlyph({ type: "host" }, act("open", "C:\a.exe"))).toBe("rocket");
+    expect(keyGlyph({ type: "host" })).toBe("rocket");
   });
 });

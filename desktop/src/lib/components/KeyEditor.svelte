@@ -1,13 +1,16 @@
 <script lang="ts">
+  // Rechte Spalte im Editor: Art der Aktion für die gewählte Geste + ihr Editor + Display der Taste.
   import { open } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
   import { appState, current, keyLayout, lastError, oledEditor, setSlot, setSlotAction, view, type Action, type LiveWidget, type PlainEntry, type Step } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
+  import { keyGlyph } from "$lib/labels";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, isMacroKey, isMicKey, isSoundKey, type App } from "$lib/apps";
   import SoundLibrary from "./SoundLibrary.svelte";
   import MacroEditor from "./MacroEditor.svelte";
   import ProgramList from "./ProgramList.svelte";
+  import Icon from "./Icon.svelte";
 
   let { index, onopensounds }: { index: number; onopensounds?: () => void } = $props();
 
@@ -19,13 +22,13 @@
     .map(([c, n]) => [Number(c), n] as [number, string])
     .filter(([c]) => c < 224)
     .sort((a, b) => a[0] - b[0]);
+  const GEST_NAME = { tap: "Tippen", hold: "Halten", double: "Doppelt" };
 
   const entry: PlainEntry = $derived($current.entry(index));
   const action: Action | undefined = $derived($current.action(index));
   const codes: number[] = $derived(entry.type === "combo" ? entry.codes : []);
   const v8 = $derived(($appState?.proto ?? 0) >= 8);
-  const GESTURES = [["tap", "Tippen"], ["hold", "Halten"], ["double", "Doppelt"]] as const;
-  const LIVE: [LiveWidget | "", string][] = [["", "🖼 Bild"], ["clock", "🕒 Uhr"], ["cpu", "📈 CPU"], ["volume", "🔊 Lautstärke"], ["song", "🎵 Song"]];
+  const LIVE: [LiveWidget | "", string][] = [["", "Bild"], ["clock", "Uhr"], ["cpu", "CPU"], ["volume", "Lautstärke"], ["song", "Song"]];
   const live = $derived($appState?.oled_live?.[String(index)] ?? "");
   function setLive(w: string) {
     invoke("set_oled_live", { key: index, widget: w || null }).catch((e) => lastError.set(String(e)));
@@ -44,13 +47,15 @@
     if (codes.includes(m)) setCodes(codes.filter((c) => c !== m));
     else if (fits(codes, m)) setCodes([m, ...codes]);
   }
-  // Auswahl fügt die Taste sofort hinzu (vorher brauchte es zusätzlich „+ Taste“ – leicht übersehen)
+  // Auswahl fügt die Taste sofort hinzu
   function addKey(e: Event) {
     const sel = e.currentTarget as HTMLSelectElement;
     const pick = Number(sel.value);
     sel.value = "";
     if (pick && fits(codes, pick)) setCodes([...codes, pick]);
   }
+  /** "Strg+Shift++" → ["Strg", "Shift", "+"] */
+  const chips = (label: string) => label.split(/\+(?=.)/);
 
   // --- Aufnehmen über die physische Tastenposition (Logik in recorder.ts, getestet) ---
   let recording = $state(false);
@@ -95,8 +100,7 @@
     return cancelRecording;
   });
 
-  /** Reiter wechseln: Aufnahme abbrechen, dann Art setzen. */
-  // Reiter „Sounds“ angeklickt, aber noch kein Sound gewählt (Taste bleibt bis zur Wahl unverändert)
+  // Reiter „Sounds“/„Makro“ angeklickt, aber noch nichts gewählt (Taste bleibt bis zur Wahl unverändert)
   let soundTab = $state(false);
   let macroTab = $state(false);
   $effect(() => {
@@ -112,8 +116,7 @@
     cancelRecording();
     soundTab = false;
     macroTab = false;
-    // Wechsel von Sound zu Applikationen: die Sound-Aktion gehört nicht zum Programm-Reiter
-    // auch eine liegengebliebene (z. B. nach dem Aufnehmen einer Kombination), sonst käme sie mit „host“ zurück
+    // Sound-/Mikro-/Makro-Aktion gehört nicht zu einer anderen Art – sonst käme sie mit „host“ zurück
     if (action?.kind === "sound" || action?.kind === "mic" || action?.kind === "macro") setAction(index, null);
     setEntry(e);
   }
@@ -153,137 +156,138 @@
     saveAction();
   }
   const app = $derived(activeApp(entry, action));
-  const MEDIA = Object.entries(CONSUMER).filter(([c]) => Number(c) !== 402); // Rechner gehört zu den Applikationen
+  const MEDIA = Object.entries(CONSUMER).filter(([c]) => Number(c) !== 402); // Rechner gehört zu den Programmen
+  // Ebene-2-Taste: wirkt sofort beim Drücken, hat kein Halten/Doppelt
+  const layerGesture = $derived(
+    $current.gesture !== "tap" && entry.type === "none" && ($current.layer ? $current.map.layer : $current.map.keys)?.[index]?.type === "layer",
+  );
+
+  const types = $derived([
+    { label: "Kombination", icon: "kbd", on: recording || (other && entry.type === "combo"), show: true,
+      pick: () => { soundTab = false; macroTab = false; if (entry.type !== "combo" && !recording) startRecording(); } },
+    { label: "Medien", icon: "vol", on: other && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action)), show: true,
+      pick: () => choose({ type: "consumer", code: 205 }) },
+    { label: "Programme", icon: "rocket", on: other && isAppEntry(entry, action), show: true, pick: () => choose({ type: "host" }) },
+    { label: "Sounds", icon: "music", on: !recording && sound, show: true,
+      pick: () => { cancelRecording(); macroTab = false; soundTab = true; } },
+    { label: "Makro", icon: "macro", on: !recording && macro, show: v8,
+      pick: () => { cancelRecording(); soundTab = false; macroTab = true; } },
+    { label: "Ebene 2", icon: "layer", on: other && entry.type === "layer", show: v8 && $current.layer === 0 && $current.gesture === "tap",
+      pick: () => choose({ type: "layer" }) },
+    { label: "Nichts", icon: "none", on: other && entry.type === "none", show: true, pick: () => choose({ type: "none" }) },
+  ].filter((t) => t.show));
 </script>
 
-<section>
-  <div class="head">
-    <h3>Taste {index + 1}{$current.layer ? " · Ebene 2" : ""}</h3>
-    {#if $appState?.displays.includes(index) && !$current.profile}
-      <span class="oledrow">
-        {#if v8}
-          <select class="live" value={live} onchange={(e) => setLive(e.currentTarget.value)} title="Was das Display zeigt">
-            {#each LIVE as [w, name]}<option value={w}>{name}</option>{/each}
-          </select>
-        {/if}
-        {#if !live}<button class="oledbtn" onclick={() => oledEditor.set(index)}>🖼 OLED bearbeiten</button>{/if}
-      </span>
-    {/if}
-  </div>
-  {#if v8}
-    <div class="gest" title="Halten: ab 0,4 s gedrückt. Doppelt: zweimal schnell.">
-      <span>Beim</span>
-      {#each GESTURES as [g, name]}
-        <button class:active={$current.gesture === g} onclick={() => view.update((v) => ({ ...v, gesture: g }))}>{name}</button>
-      {/each}
+<div class="dock-r">
+  <div class="sec">
+    <div class="sec-h">
+      <span>Aktion · <em>{GEST_NAME[$current.gesture]}</em></span>
+      {#if entry.type !== "none" && !recording}
+        <button class="btn btn-sm btn-ghost" onclick={() => choose({ type: "none" })}><Icon name="x" />Leeren</button>
+      {/if}
     </div>
-  {/if}
-  <div class="seg">
-    <button class:active={recording || (other && entry.type === "combo")} onclick={() => { soundTab = false; macroTab = false; if (entry.type !== "combo" && !recording) startRecording(); }}>⌨ Kombination</button>
-    <button class:active={other && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action))} onclick={() => choose({ type: "consumer", code: 233 })}>🔊 Medien</button>
-    <button class:active={other && isAppEntry(entry, action)} onclick={() => choose({ type: "host" })}>🚀 Programme</button>
-    <button class:active={!recording && sound} onclick={() => { cancelRecording(); macroTab = false; soundTab = true; }}>🎵 Sounds</button>
-    <button class:active={!recording && macro} disabled={!v8} title={v8 ? "" : "Ab Firmware 0.11"} onclick={() => { cancelRecording(); soundTab = false; macroTab = true; }}>🧩 Makro</button>
-    {#if $current.layer === 0}
-      <button class:active={other && entry.type === "layer"} disabled={!v8} title={v8 ? "Solange gehalten gilt Ebene 2" : "Ab Firmware 0.11"} onclick={() => choose({ type: "layer" })}>⇧ Ebene 2</button>
+    {#if layerGesture}
+      <div class="card"><div class="info"><Icon name="layer" />Eine Ebene-2-Taste hat kein Halten/Doppelt – sie wirkt sofort beim Drücken.</div></div>
+    {:else}
+      <div class="types">
+        {#each types as t}
+          <button class="tile" class:is-on={t.on} aria-pressed={t.on} onclick={t.pick}><Icon name={t.icon} />{t.label}</button>
+        {/each}
+      </div>
     {/if}
-    <button class:active={other && entry.type === "none"} onclick={() => choose({ type: "none" })}>Nichts</button>
   </div>
 
-  {#if $current.gesture !== "tap" && $current.entry(index).type === "none" && ($current.layer ? $current.map.layer : $current.map.keys)?.[index]?.type === "layer"}
-    <p class="hint">Eine „⇧ Ebene 2“-Taste hat kein Halten/Doppelt – sie wirkt sofort beim Drücken.</p>
+  {#if layerGesture}
+    <!-- nichts weiter -->
   {:else if macro}
     <MacroEditor steps={action?.kind === "macro" ? (action.steps ?? []) : []} label={action?.kind === "macro" ? action.label : ""} onchange={setMacro} />
   {:else if recording || (!sound && entry.type === "combo")}
-    <div class="combo" class:rec={recording}>
-      {recording ? (rec.length ? comboLabel(rec, $keyLayout) : "Kombination drücken …") : comboLabel(codes, $keyLayout)}
-    </div>
-    <div class="row">
-      <button class="primary" onclick={recording ? stopRecording : startRecording}>
-        {recording ? "■ Übernehmen" : "⏺ Aufnehmen"}
+    <div class="card">
+      <div class="sec-h">Kombination
+        <button class="tip" aria-label="Hilfe zur Kombination" data-tip="Ins Feld klicken und die Tasten auf der PC-Tastatur drücken. Kombinationen, die Windows abfängt (Win+D, Alt+Tab) und F13–F24 unten von Hand zusammenstellen."><Icon name="info" /></button>
+      </div>
+      <button class="combo" class:is-rec={recording} onclick={recording ? stopRecording : startRecording}>
+        {#if recording && !rec.length}
+          Drücke jetzt die Kombination …
+        {:else if recording || codes.length}
+          {#each chips(comboLabel(recording ? rec : codes, $keyLayout)) as k, i}
+            {#if i}<span class="plus">+</span>{/if}<span class="kbd">{k}</span>
+          {/each}
+        {:else}
+          Kombination drücken
+        {/if}
       </button>
       {#if recording}
-        <button onclick={cancelRecording}>Abbrechen</button>
-      {:else}
-        <button onclick={() => setCodes([])}>Leeren</button>
+        <div class="row">
+          <button class="btn btn-sm btn-primary" onclick={stopRecording}><Icon name="check" />Übernehmen</button>
+          <button class="btn btn-sm" onclick={cancelRecording}>Abbrechen</button>
+        </div>
+        <p class="hint">Bei Win-Kombinationen fängt Windows das Loslassen manchmal ab – dann „Übernehmen“.</p>
       {/if}
-    </div>
-    <div class="row">
-      {#if recording}<p class="hint">Kombination drücken. Bei Win-Kombinationen fängt Windows das Loslassen manchmal ab – dann „Übernehmen“.</p>{/if}
-    </div>
-    <p class="hint">Von Hand – für Kombinationen, die Windows abfängt (Win+D, Alt+Tab) und F13–F24:</p>
-    <div class="chips">
-      {#each MODS as [m, name]}
-        <button class:active={codes.includes(m)} onclick={() => toggleMod(m)}>{name}</button>
-      {/each}
-    </div>
-    <div class="row">
-      <select onchange={addKey} value="">
-        <option value="" disabled>+ Taste hinzufügen …</option>
-        {#each KEY_LIST as [c, n]}<option value={c}>{n}</option>{/each}
-      </select>
+      <div class="grid-4">
+        {#each MODS as [m, name]}
+          <button class="btn btn-sm" class:is-on={codes.includes(m)} style="justify-content:center" aria-pressed={codes.includes(m)} onclick={() => toggleMod(m)}>{name}</button>
+        {/each}
+      </div>
+      <div class="row">
+        <select class="select" style="flex:1" onchange={addKey} value="" aria-label="Taste hinzufügen">
+          <option value="" disabled>+ Taste hinzufügen …</option>
+          {#each KEY_LIST as [c, n]}<option value={c}>{n}</option>{/each}
+        </select>
+        <button class="btn btn-sm btn-ghost" onclick={() => setCodes([])}>Leeren</button>
+      </div>
     </div>
   {:else if sound}
     <SoundLibrary selected={isSoundKey(entry, action) ? action?.target : undefined} onopen={onopensounds}
       onpick={(s) => { setEntry({ type: "host" }); setAction(index, { kind: "sound", target: s.id, args: "", label: s.name }); soundTab = false; }} />
   {:else if isAppEntry(entry, action)}
-    <div class="apps">
-      {#each APPS as a}
-        <button class:active={app === a} onclick={() => pickApp(a)}><span>{a.icon}</span>{a.name}</button>
-      {/each}
+    <div class="card">
+      <div class="grid-4">
+        {#each APPS as a}
+          <button class="tile tile-row" class:is-on={app === a} aria-pressed={app === a} onclick={() => pickApp(a)}><span>{a.icon}</span>{a.name}</button>
+        {/each}
+      </div>
+      <ProgramList selected={action?.target} onpick={(p) => { target = p.path; args = ""; label = p.name; saveAction(); }} />
+      <div class="row">
+        <label class="sr" for="apath">Eigene Datei, Ordner oder Webadresse</label>
+        <input id="apath" class="input" placeholder="Datei, Ordner oder https://…" bind:value={target} onchange={saveAction} />
+        <button class="btn" onclick={browse}><Icon name="folder" />Durchsuchen …</button>
+      </div>
+      <div class="row">
+        <input class="input" aria-label="Startparameter" placeholder="Startparameter (optional)" bind:value={args} onchange={saveAction} />
+        <input class="input" aria-label="Anzeigename" placeholder="Anzeigename (optional)" bind:value={label} onchange={saveAction} />
+      </div>
+      <div class="info"><Icon name="info" />Startet am PC, solange MacroBoard im Tray läuft. Auch per Ziehen aufs Board.</div>
     </div>
-    <ProgramList selected={action?.target} onpick={(p) => { target = p.path; args = ""; label = p.name; saveAction(); }} />
-    <p class="hint">Oder eigenes Programm, Datei, Ordner oder Webadresse (auch per Ziehen aufs Board):</p>
-    <div class="row">
-      <input type="text" placeholder="Pfad, Ordner oder https://…" bind:value={target} onchange={saveAction} />
-      <button onclick={browse}>Durchsuchen…</button>
-    </div>
-    <input type="text" placeholder="Startparameter (optional)" bind:value={args} onchange={saveAction} />
-    <input type="text" placeholder="Anzeigename (optional)" bind:value={label} onchange={saveAction} />
-    <p class="hint">Startet am PC, solange MacroBoard im Tray läuft.</p>
   {:else if entry.type === "layer"}
-    <p class="hint">Solange diese Taste gehalten wird, gilt Ebene 2 (oben umschalten zum Belegen). Leere Tasten auf Ebene 2 tun dasselbe wie auf Ebene 1.</p>
+    <div class="card"><div class="info"><Icon name="layer" />Solange diese Taste gehalten wird, gilt Ebene 2 (über dem Board umschalten zum Belegen). Leere Tasten auf Ebene 2 tun dasselbe wie auf Ebene 1.</div></div>
   {:else if entry.type === "consumer" || isMicKey(entry, action)}
-    <div class="chips">
+    <div class="grid-4">
       {#each MEDIA as [c, n]}
-        <button class:active={entry.type === "consumer" && entry.code === Number(c)} onclick={() => choose({ type: "consumer", code: Number(c) })}>{n}</button>
+        {@const on = entry.type === "consumer" && entry.code === Number(c)}
+        <button class="tile" class:is-on={on} aria-pressed={on} onclick={() => choose({ type: "consumer", code: Number(c) })}>
+          <Icon name={keyGlyph({ type: "consumer", code: Number(c) })} />{n}
+        </button>
       {/each}
-      <button class:active={isMicKey(entry, action)} title="Windows-Mikro stumm/an – Taste leuchtet rot, solange stumm"
-        onclick={() => { setEntry({ type: "host" }); setAction(index, { kind: "mic", target: "", args: "", label: "" }); }}>🎤 Mikro stumm</button>
+      <button class="tile" class:is-on={isMicKey(entry, action)} aria-pressed={isMicKey(entry, action)} title="Windows-Mikro stumm/an – Taste leuchtet rot, solange stumm"
+        onclick={() => { setEntry({ type: "host" }); setAction(index, { kind: "mic", target: "", args: "", label: "" }); }}><Icon name="micoff" />Mikro stumm</button>
     </div>
-    <p class="hint">Lauter und Leiser wiederholen sich beim Halten. „Stumm“ und „Mikro stumm“ leuchten rot, solange stumm (ab Firmware 0.10).</p>
-  {:else}
-    <p class="hint">Diese Taste tut nichts.</p>
+    <div class="info"><Icon name="info" />Lauter und Leiser wiederholen sich beim Halten. „Stumm“ und „Mikro stumm“ leuchten rot, solange stumm.</div>
   {/if}
-</section>
 
-<style>
-  section { display: flex; flex-direction: column; gap: 10px; }
-  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  .seg button { padding: 8px 4px; font-size: 12px; }
-  .gest { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
-  .gest button { padding: 3px 10px; font-size: 12px; border-radius: 999px; }
-  .combo {
-    font-family: var(--font-mono);
-    font-size: 16px;
-    padding: 12px;
-    text-align: center;
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    min-height: 46px;
-  }
-  .combo.rec { border-color: var(--accent-2); box-shadow: 0 0 12px rgba(255, 46, 136, 0.4); }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chips button { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
-  .hint { margin: 0; }
-  .head { display: flex; align-items: center; justify-content: space-between; }
-  .head h3 { margin: 0; }
-  .oledbtn { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
-  .oledrow { display: flex; gap: 6px; align-items: center; }
-  .live { font-size: 12px; padding: 3px 6px; }
-  .apps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-  .apps button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; font-size: 13px; }
-  .apps span { font-size: 16px; width: 20px; text-align: center; }
-</style>
+  {#if $appState?.displays.includes(index) && !$current.profile}
+    <div class="sec">
+      <div class="sec-h">Display
+        <button class="tip" aria-label="Hilfe zum Display" data-tip="OLED 72 × 40 Pixel, einfarbig. Uhr, CPU, Lautstärke und Song aktualisieren sich live. Das Display gehört zur Standard-Belegung."><Icon name="info" /></button>
+      </div>
+      {#if v8}
+        <div class="seg seg-full" role="group" aria-label="Display zeigt">
+          {#each LIVE as [w, name]}
+            <button class:is-on={live === w} aria-pressed={live === w} style="padding:0 6px" onclick={() => setLive(w)}>{name}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if !live}<button class="btn" style="align-self:flex-start" onclick={() => oledEditor.set(index)}><Icon name="image" />OLED bearbeiten</button>{/if}
+    </div>
+  {/if}
+</div>

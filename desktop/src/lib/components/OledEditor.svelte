@@ -8,6 +8,7 @@
   import { PIXELS, autoDoc, decodePaint, encodePaint, hitElement, normalizeDoc, type OledDoc, type Rect } from "$lib/oledDoc";
   import { finish, renderLayout } from "$lib/oledRender";
   import IconPicker from "./IconPicker.svelte";
+  import Icon from "./Icon.svelte";
 
   let { index, onclose }: { index: number; onclose: () => void } = $props();
   const ZOOM = 8;
@@ -72,15 +73,16 @@
     const ctx = canvas?.getContext("2d");
     if (!ctx) return;
     const { bits } = result;
-    ctx.fillStyle = "#05070b";
+    const css = getComputedStyle(canvas);
+    ctx.fillStyle = css.getPropertyValue("--oled-bg").trim() || "#030303";
     ctx.fillRect(0, 0, W * ZOOM, H * ZOOM);
-    ctx.fillStyle = "#bfe3ff";
+    ctx.fillStyle = css.getPropertyValue("--oled-ink").trim() || "#f2f6ff";
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bits[y * W + x]) ctx.fillRect(x * ZOOM, y * ZOOM, ZOOM - 1, ZOOM - 1);
     if (tool !== "move") return;
     for (const [el, r] of [["icon", iconRect], ["text", textRect]] as const) {
       if (!r || (el !== selected && el !== hover)) continue;
       ctx.setLineDash(el === selected ? [6, 4] : [2, 4]);
-      ctx.strokeStyle = el === selected ? "#ff2e88" : "#7c5cff";
+      ctx.strokeStyle = css.getPropertyValue("--accent").trim() || "#ff2e88";
       ctx.lineWidth = 2;
       ctx.strokeRect(r.x * ZOOM - 2, r.y * ZOOM - 2, r.w * ZOOM + 4, r.h * ZOOM + 4);
       ctx.setLineDash([]);
@@ -218,120 +220,100 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog">
-    <header>
-      <h2>OLED – Taste {index + 1}</h2>
-      <button onclick={onclose}>✕</button>
-    </header>
+<div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="oled-t">
+    <div class="modal-h">
+      <div><div id="oled-t" class="ctx-title">OLED · Taste {index + 1}</div><div class="ctx-sub">72 × 40 Pixel, einfarbig</div></div>
+      <button class="btn btn-icon btn-ghost" aria-label="Schließen" onclick={onclose}><Icon name="x" /></button>
+    </div>
 
-    <div class="body">
-      <div class="left">
-        <canvas bind:this={canvas} width={W * ZOOM} height={H * ZOOM} class:movetool={tool === "move"}
-          class:grab={tool === "move" && hover} onpointerdown={down} onpointermove={move} onpointerup={up}
-          onpointercancel={up} onpointerleave={() => (hover = null)} onwheel={wheel}></canvas>
-        <div class="tools">
-          <button class:active={tool === "move"} onclick={() => (tool = "move")}>✋ Verschieben</button>
-          <button class:active={tool === "pen"} onclick={() => (tool = "pen")}>✏️ Stift</button>
-          <button class:active={tool === "eraser"} onclick={() => (tool = "eraser")}>🧽 Radierer</button>
-          <button class:active={doc.invert} onclick={() => (doc.invert = !doc.invert)}>◐ Invertieren</button>
-          <button onclick={() => (paint = new Uint8Array(PIXELS))}>Pixel-Änderungen löschen</button>
+    <div class="modal-b">
+      <div class="canvas-wrap">
+        <div class="seg" role="group" aria-label="Werkzeug" style="align-self:flex-start">
+          <button class:is-on={tool === "move"} onclick={() => (tool = "move")}><Icon name="move" />Verschieben</button>
+          <button class:is-on={tool === "pen"} onclick={() => (tool = "pen")}><Icon name="pen" />Stift</button>
+          <button class:is-on={tool === "eraser"} onclick={() => (tool = "eraser")}><Icon name="eraser" />Radierer</button>
+        </div>
+        <div class="bezel">
+          <canvas bind:this={canvas} width={W * ZOOM} height={H * ZOOM} class:movetool={tool === "move"}
+            class:grab={tool === "move" && hover} onpointerdown={down} onpointermove={move} onpointerup={up}
+            onpointercancel={up} onpointerleave={() => (hover = null)} onwheel={wheel}></canvas>
         </div>
         <p class="hint">
           {tool === "move" ? "Icon oder Text ziehen · Mausrad = Größe · Pfeiltasten = 1 px (mit Shift 5 px)" : "Klicken und ziehen zum Malen"}
         </p>
-        <p class="hint">Originalgröße:</p>
-        <img class="actual" alt="" src={(() => {
-          const c = document.createElement("canvas"); c.width = W; c.height = H;
-          const x = c.getContext("2d")!; const img = x.createImageData(W, H);
-          result.bits.forEach((b, i) => img.data.set(b ? [190, 225, 255, 255] : [5, 7, 11, 255], i * 4));
-          x.putImageData(img, 0, 0); return c.toDataURL();
-        })()} />
+        <div class="row ctx-sub" style="gap:12px;flex-wrap:wrap">
+          <span class="oled oled-1x"><img class="actual" alt="" src={(() => {
+            const c = document.createElement("canvas"); c.width = W; c.height = H;
+            const x = c.getContext("2d")!; const img = x.createImageData(W, H);
+            result.bits.forEach((b, i) => img.data.set(b ? [242, 246, 255, 255] : [0, 0, 0, 0], i * 4));
+            x.putImageData(img, 0, 0); return c.toDataURL();
+          })()} /></span>
+          Vorschau 1 : 1
+          <span style="margin-left:auto" class="row">
+            <button class="btn btn-sm" class:is-on={doc.invert} onclick={() => (doc.invert = !doc.invert)}><Icon name="invert" />Invertieren</button>
+            <button class="btn btn-sm btn-ghost" onclick={() => (paint = new Uint8Array(PIXELS))}>Pixel-Änderungen löschen</button>
+          </span>
+        </div>
       </div>
 
-      <div class="right">
-        <section>
-          <h3>Icon</h3>
-          <div class="seg">
-            <button class:active={doc.icon?.kind === "lucide"} onclick={() => (picking = !picking)}>📚 Bibliothek</button>
-            <button class:active={doc.icon?.kind === "app"} disabled={!appIcon} onclick={() => (doc.icon = { kind: "app" })}>🚀 Programm</button>
-            <label class="btn">🖼 Bild…<input type="file" accept="image/*" onchange={importImage} hidden /></label>
-            <button class:active={!doc.icon} onclick={() => (doc.icon = null)}>Kein</button>
+      <div class="tools">
+        <div class="sec">
+          <div class="sec-h"><span class="row" style="gap:6px"><Icon name="book" />Icon</span></div>
+          <div class="grid-2 icon-src">
+            <button class="btn btn-sm" class:is-on={doc.icon?.kind === "lucide"} onclick={() => (picking = !picking)}>Bibliothek</button>
+            <button class="btn btn-sm" class:is-on={doc.icon?.kind === "app"} disabled={!appIcon} onclick={() => (doc.icon = { kind: "app" })}>Programm</button>
+            <label class="btn btn-sm">Bild…<input type="file" accept="image/*" onchange={importImage} hidden /></label>
+            <button class="btn btn-sm" class:is-on={!doc.icon} onclick={() => (doc.icon = null)}>Kein</button>
           </div>
           {#if picking}
             <IconPicker selected={doc.icon?.kind === "lucide" ? doc.icon.name : ""}
               onpick={(name) => { doc.icon = { kind: "lucide", name }; picking = false; }} />
           {/if}
           <div class="row">
-            <span>Emoji</span>
-            <input type="text" maxlength="4" placeholder="🎧" value={doc.icon?.kind === "emoji" ? doc.icon.char : ""}
+            <label class="ctx-sub" for="emoji">Emoji</label>
+            <input id="emoji" class="input" maxlength="4" placeholder="🎧" value={doc.icon?.kind === "emoji" ? doc.icon.char : ""}
               oninput={(e) => (doc.icon = e.currentTarget.value ? { kind: "emoji", char: e.currentTarget.value } : null)} />
           </div>
-          <label>Größe <input type="range" min="8" max="40" bind:value={doc.iconSize} /></label>
-        </section>
+          <div class="slider" style="grid-template-columns:50px minmax(0,1fr) 36px"><label for="isz">Größe</label>
+            <input id="isz" type="range" min="8" max="40" bind:value={doc.iconSize} /><output>{doc.iconSize}</output></div>
+        </div>
 
-        <section>
-          <h3>Text</h3>
-          <textarea rows="2" placeholder="Beschriftung (max. 2 Zeilen)" bind:value={doc.text}></textarea>
-          <div class="seg">
-            {#each [["pixel", "▦ Pixel"], ["sans", "Sans"], ["mono", "Mono"], ["bold", "Fett"]] as [f, name]}
-              <button class:active={doc.font === f}
+        <div class="sec">
+          <div class="sec-h"><span class="row" style="gap:6px"><Icon name="text" />Text</span></div>
+          <textarea class="input" rows="2" aria-label="Text für das Display" placeholder="Beschriftung (max. 2 Zeilen)" bind:value={doc.text}></textarea>
+          <div class="seg seg-full" role="group" aria-label="Schrift">
+            {#each [["pixel", "Pixel"], ["sans", "Sans"], ["mono", "Mono"], ["bold", "Fett"]] as [f, name]}
+              <button class:is-on={doc.font === f}
                 onclick={() => { doc.font = f as OledDoc["font"]; if (f === "pixel") doc.textSize = Math.max(8, Math.round(doc.textSize / 8) * 8); }}>{name}</button>
             {/each}
           </div>
-          <label>
-            Schriftgröße {doc.font === "pixel" ? `(${Math.round(doc.textSize / 8)}×)` : `(${doc.textSize} px)`}
-            <input type="range" min="8" max="24" step={doc.font === "pixel" ? 8 : 1} bind:value={doc.textSize} />
-          </label>
+          <div class="slider" style="grid-template-columns:50px minmax(0,1fr) 36px"><label for="tsz">Größe</label>
+            <input id="tsz" type="range" min="8" max="24" step={doc.font === "pixel" ? 8 : 1} bind:value={doc.textSize} />
+            <output>{doc.font === "pixel" ? `${Math.round(doc.textSize / 8)}×` : doc.textSize}</output></div>
           {#if doc.font !== "pixel" && doc.textSize < 12}<p class="hint">Unter 12 px ist „Pixel“ meist besser lesbar.</p>{/if}
-          <div class="seg">
-            <button class:active={doc.align === "left" && doc.textX == null} onclick={() => { doc.align = "left"; doc.textX = null; doc.textY = null; }}>⬅ Links</button>
-            <button class:active={doc.align === "center" && doc.textX == null} onclick={() => { doc.align = "center"; doc.textX = null; doc.textY = null; }}>⬌ Mitte</button>
-            <button class:active={doc.align === "right" && doc.textX == null} onclick={() => { doc.align = "right"; doc.textX = null; doc.textY = null; }}>➡ Rechts</button>
+          <div class="seg seg-full" role="group" aria-label="Ausrichtung">
+            <button class:is-on={doc.align === "left" && doc.textX == null} onclick={() => { doc.align = "left"; doc.textX = null; doc.textY = null; }}>Links</button>
+            <button class:is-on={doc.align === "center" && doc.textX == null} onclick={() => { doc.align = "center"; doc.textX = null; doc.textY = null; }}>Mitte</button>
+            <button class:is-on={doc.align === "right" && doc.textX == null} onclick={() => { doc.align = "right"; doc.textX = null; doc.textY = null; }}>Rechts</button>
           </div>
-        </section>
+        </div>
       </div>
     </div>
 
-    <footer>
-      <button onclick={resetAuto}>↺ Zurück auf automatisch</button>
-      <span class="spacer"></span>
-      <button onclick={onclose}>Abbrechen</button>
-      <button class="primary" onclick={save}>Speichern & aufs Board</button>
-    </footer>
+    <div class="modal-f">
+      <button class="btn btn-ghost" style="margin-right:auto" onclick={resetAuto}><Icon name="undo" />Zurück auf automatisch</button>
+      <button class="btn" onclick={onclose}>Abbrechen</button>
+      <button class="btn btn-primary" onclick={save}>Speichern &amp; aufs Board</button>
+    </div>
   </div>
 </div>
 
 <style>
-  .backdrop {
-    position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
-    background: rgba(5, 6, 10, 0.75); backdrop-filter: blur(4px);
-  }
-  .dialog {
-    width: min(1040px, 96vw); max-height: 94vh; display: flex; flex-direction: column; overflow: hidden;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  }
-  header, footer { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
-  footer { border-top: 1px solid var(--border); border-bottom: none; }
-  header h2 { margin: 0; font-size: 16px; flex: 1; }
-  .spacer { flex: 1; }
-  .body { display: grid; grid-template-columns: minmax(0, auto) minmax(260px, 1fr); gap: 18px; padding: 18px; overflow-y: auto; }
-  .left { display: flex; flex-direction: column; gap: 10px; }
+  canvas { display: block; width: 100%; aspect-ratio: 72 / 40; height: auto; cursor: crosshair; border-radius: 4px; touch-action: none; }
   canvas.movetool { cursor: default; }
   canvas.grab { cursor: grab; }
-  canvas { width: min(576px, 52vw); aspect-ratio: 72 / 40; height: auto; cursor: crosshair; border-radius: 6px; box-shadow: 0 0 0 1px #000, 0 0 24px rgba(124, 92, 255, 0.3); touch-action: none; }
-  .actual { width: 72px; height: 40px; image-rendering: pixelated; border: 1px solid var(--border); }
-  .tools, .seg { display: flex; flex-wrap: wrap; gap: 6px; }
-  .right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { display: flex; flex-direction: column; gap: 8px; }
-  label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-dim); }
-  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
-  .row input { width: 80px; }
-  textarea {
-    font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
-    border-radius: var(--radius-sm); padding: 6px 8px; resize: none; user-select: text;
-  }
-  .btn { flex-direction: row; display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--border);
-    border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; color: var(--text); font-size: 14px; }
-  .hint { margin: 0; }
+  .actual { display: block; width: 72px; height: 40px; image-rendering: pixelated; }
+  .icon-src { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .icon-src .btn { justify-content: center; }
 </style>

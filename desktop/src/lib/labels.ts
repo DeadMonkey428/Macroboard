@@ -45,3 +45,24 @@ export function keyFace(entry: PlainEntry, action?: Action, layout?: Map<string,
       return { icon: "", text: "—" };
   }
 }
+
+const CONSUMER_GLYPH: Record<number, string> = { 233: "volup", 234: "voldown", 226: "mute", 205: "playpause", 181: "next", 182: "prev", 402: "rocket" };
+
+/** SVG-Icon (Name im Sprite, Icon.svelte) für eine Taste im Board-Abbild und im Editor. */
+export function keyGlyph(entry: PlainEntry, action?: Action): string {
+  switch (entry.type) {
+    case "combo":
+      return "kbd";
+    case "consumer":
+      return CONSUMER_GLYPH[entry.code] ?? "vol";
+    case "layer":
+      return "layer";
+    case "host":
+      if (action?.kind === "sound") return "music";
+      if (action?.kind === "mic") return "mic";
+      if (action?.kind === "macro") return "macro";
+      return action?.target.includes("://") ? "globe" : "rocket";
+    default:
+      return "none";
+  }
+}

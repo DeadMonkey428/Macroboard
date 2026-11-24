@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Soundboard-Seite: alle Sounds als Kacheln – suchen, probehören, verwalten.
+  // Sounds-Seite: alle Sounds als Kacheln – suchen, probehören, verwalten.
   import { invoke } from "@tauri-apps/api/core";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { appState, lastError, setAction, type Sound } from "$lib/store";
   import { filterSounds, keysFor } from "$lib/soundboard";
   import { slotLabel } from "$lib/keymap";
+  import Icon from "./Icon.svelte";
 
   const lib = $derived($appState?.sounds ?? { sounds: [], master: 1 });
   const actions = $derived($appState?.actions.keys ?? {});
@@ -13,7 +14,7 @@
   let editId: string | null = $state(null);
   let playing: string[] = $state([]);
   const shown = $derived(filterSounds(lib.sounds, query, sort));
-  const edit = $derived(lib.sounds.find((s) => s.id === editId));
+  const pct = (v: number) => Math.round(v * 100);
 
   const run = (p: Promise<unknown>) => p.catch((e) => lastError.set(String(e)));
 
@@ -68,94 +69,82 @@
   }
 </script>
 
-<div class="board">
-  <div class="bar">
-    <h2>🎵 Soundboard</h2>
-    <input class="search" type="search" placeholder="🔍 Suchen …" bind:value={query} />
-    <select bind:value={sort} title="Sortierung">
-      <option value="name">A–Z</option>
-      <option value="new">Neueste</option>
-    </select>
-    <button class="primary" onclick={add}>+ Sounds hinzufügen</button>
-    <button onclick={() => { run(invoke("stop_sounds")); playing = []; }} title="Alle laufenden Sounds stoppen">■ Alle stoppen</button>
-    <label class="master" title="Gesamtlautstärke">
-      🔈 <input type="range" min="0" max="1" step="0.05" value={lib.master}
-        onchange={(e) => run(invoke("set_sound_master", { volume: Number(e.currentTarget.value) }))} />
-    </label>
+<div class="row wrap" style="gap:12px;margin-bottom:14px">
+  <div class="search">
+    <Icon name="search" />
+    <input class="input" aria-label="Sounds suchen" placeholder="Suchen …" bind:value={query} />
   </div>
-
-  <div class="mirror">
-    <label>🎙 Auch abspielen auf
-      <select value={lib.mirror ?? ""} onchange={(e) => run(invoke("set_sound_mirror", { device: e.currentTarget.value || null }))}>
-        <option value="">— nur Lautsprecher —</option>
-        {#each devices as d}<option value={d}>{d}</option>{/each}
-        {#if lib.mirror && !devices.includes(lib.mirror)}<option value={lib.mirror}>{lib.mirror} (nicht verbunden)</option>{/if}
-      </select>
-    </label>
-    <span class="hint">Für Discord/Teams: einen Eingang von Voicemeeter oder VB-Cable („CABLE Input“) wählen – dein Voice-Chat hört die Sounds dann mit.</span>
+  <div class="seg" role="group" aria-label="Sortierung">
+    <button class:is-on={sort === "new"} aria-pressed={sort === "new"} onclick={() => (sort = "new")}>Neueste</button>
+    <button class:is-on={sort === "name"} aria-pressed={sort === "name"} onclick={() => (sort = "name")}>A–Z</button>
   </div>
-
-  {#if edit}
-    <div class="edit">
-      <input class="name" value={edit.name} title="Name" onchange={(e) => rename(edit, e.currentTarget.value)} />
-      <label class="vol" title="Lautstärke dieses Sounds">
-        🔈 <input type="range" min="0" max="1" step="0.05" value={edit.volume}
-          onchange={(e) => run(invoke("update_sound", { id: edit.id, volume: Number(e.currentTarget.value) }))} />
-      </label>
-      <button class="del" onclick={() => remove(edit)}>🗑 Löschen</button>
-      <button onclick={() => (editId = null)} title="Schließen">✕</button>
-    </div>
-  {/if}
-
-  {#if !lib.sounds.length}
-    <p class="hint">Noch keine Sounds. MP3, WAV, OGG oder FLAC hinzufügen – oder Dateien aus dem Explorer hierher ziehen.</p>
-  {:else if !shown.length}
-    <p class="hint">Kein Sound passt zu „{query.trim()}“.</p>
-  {:else}
-    <div class="grid">
-      {#each shown as s (s.id)}
-        <div class="tile" class:playing={playing.includes(s.id)} class:editing={s.id === editId}>
-          <button class="play" title="Abspielen / stoppen" onclick={() => toggle(s)}>
-            <span class="icon">{playing.includes(s.id) ? "■" : "▶"}</span>
-            <span class="label">{s.name}</span>
-            <span class="keys">{keysFor(actions, s.id).map(slotLabel).join(" · ")}</span>
-          </button>
-          <button class="pen" title="Bearbeiten" onclick={() => (editId = editId === s.id ? null : s.id)}>✎</button>
-        </div>
-      {/each}
-    </div>
-  {/if}
-  <p class="hint">Klick auf eine Kachel spielt den Sound, nochmal klicken stoppt ihn. Zuweisen an eine Taste: Taste wählen → Reiter „🎵 Sounds“.</p>
+  <div class="row" style="margin-left:auto">
+    <button class="btn" onclick={() => { run(invoke("stop_sounds")); playing = []; }}><Icon name="stop" />Alle stoppen</button>
+    <button class="btn btn-primary" onclick={add}><Icon name="plus" />Sounds hinzufügen</button>
+  </div>
 </div>
 
-<style>
-  .mirror { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
-  .mirror select { margin-left: 6px; max-width: 360px; }
-  .mirror .hint { margin: 0; font-size: 12px; }
-  .board { display: flex; flex-direction: column; gap: 14px; width: 100%; }
-  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .bar h2 { margin: 0 8px 0 0; font-size: 18px; }
-  .search { flex: 1; min-width: 160px; }
-  .master, .vol { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-dim); }
-  .master input, .vol input { width: 100px; accent-color: var(--accent); }
-  .edit {
-    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
-    border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface);
-  }
-  .edit .name { flex: 1; min-width: 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .tile { position: relative; }
-  .play {
-    width: 100%; height: 86px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
-    padding: 10px 12px; text-align: left; border-radius: var(--radius-sm); background: var(--surface);
-  }
-  .tile.editing .play { border-color: var(--accent); }
-  .tile.playing .play { border-color: var(--accent-2); box-shadow: 0 0 var(--glow-blur, 12px) var(--accent-2); }
-  .icon { color: var(--accent); font-size: 14px; }
-  .tile.playing .icon { color: var(--accent-2); }
-  .label { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
-  .keys { font-size: 11px; color: var(--text-dim); min-height: 1em; }
-  .pen { position: absolute; top: 6px; right: 6px; padding: 1px 7px; font-size: 12px; opacity: 0.6; }
-  .tile:hover .pen, .tile.editing .pen { opacity: 1; }
-  .hint { margin: 0; }
-</style>
+<div class="sb-bar">
+  <label class="row ctx-sub" for="out"><Icon name="mic" />Auch abspielen auf</label>
+  <select id="out" class="select" style="flex:0 1 300px" value={lib.mirror ?? ""}
+    onchange={(e) => run(invoke("set_sound_mirror", { device: e.currentTarget.value || null }))}>
+    <option value="">— nur Lautsprecher —</option>
+    {#each devices as d}<option value={d}>{d}</option>{/each}
+    {#if lib.mirror && !devices.includes(lib.mirror)}<option value={lib.mirror}>{lib.mirror} (nicht verbunden)</option>{/if}
+  </select>
+  <button class="tip" aria-label="Hilfe zur Ausgabe" data-tip="Für Discord/Teams einen Eingang von Voicemeeter oder VB-Cable („CABLE Input“) wählen – dein Voice-Chat hört die Sounds dann mit."><Icon name="info" /></button>
+  <div class="row" style="margin-left:auto">
+    <span style="color:var(--text-dim);display:grid"><Icon name="vol" /></span>
+    <label class="sr" for="mv">Gesamtlautstärke</label>
+    <input id="mv" type="range" min="0" max="1" step="0.05" value={lib.master} style="width:140px"
+      onchange={(e) => run(invoke("set_sound_master", { volume: Number(e.currentTarget.value) }))} />
+    <output class="ctx-sub" style="width:40px;font-family:var(--font-mono)">{pct(lib.master)} %</output>
+  </div>
+</div>
+
+{#if !lib.sounds.length}
+  <div class="empty">
+    <Icon name="music" />
+    <b>Noch keine Sounds</b>
+    <span>MP3, WAV, OGG oder FLAC hierher ziehen oder hinzufügen. Danach eine Taste wählen → Aktion „Sounds“.</span>
+    <button class="btn btn-primary" onclick={add}><Icon name="plus" />Sounds hinzufügen</button>
+  </div>
+{:else if !shown.length}
+  <div class="empty"><Icon name="search" /><b>Keine Treffer</b><span>Kein Sound passt zu „{query.trim()}“.</span></div>
+{:else}
+  <div class="sb-grid">
+    {#each shown as s (s.id)}
+      {@const on = playing.includes(s.id)}
+      {@const keys = keysFor(actions, s.id)}
+      <div class="snd" class:is-playing={on}>
+        <div class="snd-top">
+          <button class="play" aria-label="{s.name} {on ? 'stoppen' : 'abspielen'}" onclick={() => toggle(s)}><Icon name={on ? "stop" : "play"} /></button>
+          <div style="flex:1;min-width:0">
+            <div class="snd-name grow" title={s.name}>{s.name}</div>
+            <div class="ctx-sub">{pct(s.volume)} %</div>
+          </div>
+          {#if on}<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
+          <button class="btn btn-sm btn-icon btn-ghost" aria-label="{s.name} bearbeiten" onclick={() => (editId = editId === s.id ? null : s.id)}><Icon name="edit" /></button>
+        </div>
+        <div class="snd-meta">
+          {#each keys as k}<span class="tag tag-acc">{slotLabel(k)}</span>{/each}
+          {#if !keys.length}<span class="tag">keiner Taste zugewiesen</span>{/if}
+        </div>
+        {#if editId === s.id}
+          <div class="snd-edit">
+            <input class="input" style="flex:none" aria-label="Name" value={s.name} onchange={(e) => rename(s, e.currentTarget.value)} />
+            <div class="slider" style="grid-template-columns:70px minmax(0,1fr) 40px"><span>Lautstärke</span>
+              <input type="range" min="0" max="1" step="0.05" aria-label="Lautstärke" value={s.volume}
+                onchange={(e) => run(invoke("update_sound", { id: s.id, volume: Number(e.currentTarget.value) }))} />
+              <output>{pct(s.volume)}</output></div>
+            <div class="row">
+              <button class="btn btn-sm btn-danger" onclick={() => remove(s)}><Icon name="trash" />Löschen</button>
+              <button class="btn btn-sm" style="margin-left:auto" onclick={() => (editId = null)}>Fertig</button>
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/each}
+    <button class="drop" onclick={add}><Icon name="upload" /><span>Audiodateien hierher ziehen</span><span class="tag">MP3 · WAV · OGG · FLAC</span></button>
+  </div>
+{/if}

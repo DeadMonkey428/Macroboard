@@ -11,6 +11,7 @@
 
 <script lang="ts">
   import { iconFor } from "$lib/icons";
+  import Icon from "./Icon.svelte";
 
   let { selected = "", onpick }: { selected?: string; onpick: (p: Program) => void } = $props();
 
@@ -37,44 +38,23 @@
   }
 </script>
 
-<input type="text" placeholder="🔍 Installierte Programme durchsuchen …" bind:value={query} />
+<div class="search" style="max-width:none;flex:none">
+  <Icon name="search" />
+  <input class="input" aria-label="Installierte Programme durchsuchen" placeholder="Installierte Programme durchsuchen …" bind:value={query} />
+</div>
 <div class="list">
   {#each shown as p (p.path)}
-    <button class:active={p.path === selected} use:lazyIcon={p.path} onclick={() => onpick(p)} title={p.path}>
-      {#if icons[p.path]}<img src={icons[p.path]} alt="" />{:else}<span class="ph"></span>{/if}
-      {p.name}
-    </button>
+    <div class="li" class:is-on={p.path === selected}>
+      <button class="li-main" use:lazyIcon={p.path} aria-pressed={p.path === selected} onclick={() => onpick(p)} title={p.path}>
+        {#if icons[p.path]}<img src={icons[p.path]} alt="" />{:else}<span class="app-ico">{p.name.slice(0, 1)}</span>{/if}
+        <span class="grow">{p.name}</span>
+      </button>
+    </div>
   {:else}
-    <p class="hint">{programs.length ? "Nichts gefunden." : "Lade Programme …"}</p>
+    <p class="hint" style="padding:8px">{programs.length ? "Nichts gefunden." : "Lade Programme …"}</p>
   {/each}
 </div>
 
 <style>
-  .list {
-    max-height: 240px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 4px;
-    background: var(--surface);
-  }
-  .list button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    text-align: left;
-    padding: 5px 8px;
-    border: none;
-    background: none;
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .list button:hover { background: var(--surface-2); }
-  .list button.active { background: var(--accent-grad); color: #fff; }
-  img, .ph { width: 20px; height: 20px; flex: none; }
+  img { width: 24px; height: 24px; flex: none; }
 </style>

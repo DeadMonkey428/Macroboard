@@ -1,16 +1,20 @@
 <script lang="ts">
-  // Test-Modus: Schalter (part "toggle", in der Kopfzeile) bzw. Hinweis + Liste (part "panel").
+  // Test-Modus: Knopf in der Navigationsleiste (part "toggle") bzw. Protokoll statt Editor (part "panel").
   import { invoke } from "@tauri-apps/api/core";
   import { appState, lastError, testLog } from "$lib/store";
+  import Icon from "./Icon.svelte";
 
-  let { part }: { part: "toggle" | "panel" } = $props();
+  let { part, onopen }: { part: "toggle" | "panel"; onopen?: () => void } = $props();
   const on = $derived(!!$appState?.test_mode);
   const supported = $derived($appState?.connection === "connected" && ($appState?.proto ?? 0) >= 5 && !$appState?.update_mode);
 
   async function toggle() {
     try {
       await invoke("set_test_mode", { on: !on });
-      if (!on) testLog.set([]);
+      if (!on) {
+        testLog.set([]);
+        onopen?.();
+      }
     } catch (e) {
       lastError.set(String(e));
     }
@@ -18,40 +22,30 @@
 </script>
 
 {#if part === "toggle"}
-  <button class="toggle" class:on disabled={!supported && !on} onclick={toggle}
-    title={supported ? "Tasten nur anzeigen, nichts ausführen" : "Braucht Firmware 0.8 (⚙ Einstellungen → Firmware aktualisieren)"}>
-    🧪 Test-Modus{on ? ": an" : ""}
+  <button class="rail-btn" class:is-on={on} aria-pressed={on} disabled={!supported && !on} onclick={toggle}
+    title={supported ? "Tasten nur anzeigen, nichts ausführen" : "Braucht Firmware 0.8 (Optionen → Firmware aktualisieren)"}>
+    <Icon name="flask" />Test
   </button>
-{:else if on}
-  <div class="panel">
-    <div class="head">
-      🧪 <b>Test-Modus</b> – Tasten werden nur angezeigt: das Board tippt nichts, Programme starten nicht.
-      <button onclick={toggle}>Beenden</button>
-    </div>
-    {#if $testLog.length}
-      <ol>
-        {#each $testLog as e}
-          <li><span class="time">{e.time}</span> Taste {e.key + 1} → {e.text} <span class="sim">(simuliert)</span></li>
-        {/each}
-      </ol>
+{:else}
+  <div class="test-h">
+    <span class="live" aria-hidden="true"></span>
+    <div style="flex:1"><div class="ctx-title">Test-Modus</div><div class="ctx-sub">Das Board tippt nichts, Programme starten nicht.</div></div>
+    <button class="btn btn-sm" onclick={toggle}>Beenden</button>
+  </div>
+  <div class="log" aria-live="polite">
+    {#each $testLog as e}
+      <div class="log-row"><span class="dim">{e.time}</span><span>T{e.key + 1}</span><span class="grow">{e.text}</span></div>
     {:else}
-      <p>Drück eine Taste am Board.</p>
-    {/if}
+      <div class="ctx-sub" style="padding:8px">Drück eine Taste am Board.</div>
+    {/each}
+  </div>
+  <div class="side-foot">
+    <span class="ctx-sub">{$testLog.length} Ereignisse</span>
+    <button class="btn btn-sm btn-ghost" onclick={() => testLog.set([])}>Protokoll leeren</button>
   </div>
 {/if}
 
 <style>
-  .toggle { padding: 5px 12px; border-radius: 999px; font-size: 12px; }
-  .toggle.on { background: var(--warn); color: var(--bg); border-color: var(--warn); }
-  .panel {
-    margin: 0 var(--gap); padding: 10px 14px; border-radius: var(--radius-sm);
-    border: 1px solid var(--warn); background: var(--panel); font-size: 13px;
-  }
-  .head { display: flex; align-items: center; gap: 10px; color: var(--warn); }
-  .head button { margin-left: auto; }
-  ol { list-style: none; margin: 8px 0 0; padding: 0; max-height: 132px; overflow-y: auto; }
-  li { padding: 2px 0; color: var(--text); }
-  .time { font-family: var(--font-mono); color: var(--text-dim); margin-right: 6px; }
-  .sim { color: var(--text-dim); }
-  p { margin: 8px 0 0; color: var(--text-dim); }
+  .log-row { grid-template-columns: 62px 34px minmax(0, 1fr); }
+  .rail-btn[disabled] { opacity: 0.35; cursor: default; }
 </style>

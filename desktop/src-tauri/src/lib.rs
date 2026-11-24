@@ -208,8 +208,8 @@ fn open_window(app: &AppHandle) {
     }
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("MacroBoard")
-        .inner_size(1100.0, 720.0)
-        .min_inner_size(820.0, 560.0)
+        .inner_size(1280.0, 880.0)
+        .min_inner_size(900.0, 600.0)
         .build();
 }
 
