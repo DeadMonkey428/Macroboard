@@ -95,6 +95,8 @@ export interface AppState {
   /** Ruhezustand: Einstellungen und ob das Board gerade schläft */
   prefs: { sleep_lock: boolean; idle_min: number };
   asleep: boolean;
+  /** Profil fest eingestellt (Tray): null = automatisch, "" = Standard, sonst Profil-ID */
+  profile_pin: string | null;
 }
 
 export type LiveWidget = "clock" | "cpu" | "volume" | "song";

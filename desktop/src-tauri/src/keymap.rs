@@ -89,6 +89,16 @@ pub fn profile_for<'a>(profiles: &'a [Profile], exe: &str) -> Option<&'a Profile
     profiles.iter().find(|p| p.exes.iter().any(|e| e.eq_ignore_ascii_case(exe)))
 }
 
+/// Profil, das gilt: fest eingestellt (pin: Some("") = Standard, Some(id)) oder automatisch nach Programm.
+/// Ein fest eingestelltes, inzwischen gelöschtes Profil fällt auf automatisch zurück.
+pub fn pick_profile<'a>(profiles: &'a [Profile], pin: Option<&str>, exe: Option<&str>) -> Option<&'a Profile> {
+    match pin {
+        Some("") => None,
+        Some(id) if profiles.iter().any(|p| p.id == id) => profiles.iter().find(|p| p.id == id),
+        _ => exe.and_then(|e| profile_for(profiles, e)),
+    }
+}
+
 /// Fehlt → keine Profile; kaputt → keine und Datei nach `.bak`.
 pub fn load(path: &Path) -> Vec<Profile> {
     match std::fs::read(path) {
@@ -194,6 +204,18 @@ mod tests {
         assert!(profile_for(&list, "code.exe").is_none());
         assert_eq!(p.set_profile_msg()["layer"].as_array().unwrap().len(), 9);
         assert_eq!(exe_name(r"C:\Program Files\Adobe\Photoshop.exe"), "photoshop.exe");
+    }
+
+    #[test]
+    fn fest_eingestelltes_profil_gewinnt() {
+        let mk = |id: &str, exe: &str| Profile { id: id.into(), name: id.into(), exes: vec![exe.into()], config: json!({"keys": []}), ..Default::default() };
+        let list = vec![mk("a", "obs64.exe"), mk("b", "code.exe")];
+        let id = |x: Option<&Profile>| x.map(|p| p.id.clone());
+        assert_eq!(id(pick_profile(&list, None, Some("obs64.exe"))), Some("a".into())); // automatisch
+        assert_eq!(id(pick_profile(&list, Some("b"), Some("obs64.exe"))), Some("b".into())); // fest
+        assert_eq!(id(pick_profile(&list, Some(""), Some("obs64.exe"))), None); // fest Standard
+        assert_eq!(id(pick_profile(&list, Some("weg"), Some("code.exe"))), Some("b".into())); // gelöscht → automatisch
+        assert_eq!(id(pick_profile(&list, None, None)), None);
     }
 
     #[test]

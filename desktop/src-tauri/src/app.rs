@@ -68,6 +68,8 @@ pub struct State {
     /// Ruhezustand: Einstellungen und ob das Board gerade schläft
     pub prefs: crate::sleep::Prefs,
     pub asleep: bool,
+    /// Profil fest eingestellt (Tray): None = automatisch, Some("") = Standard, Some(id)
+    pub profile_pin: Option<String>,
 }
 
 impl State {
@@ -96,6 +98,8 @@ pub struct Shared {
     /// Zuletzt ans Board geschickte Status-Farben; None = nach dem Verbinden neu schicken
     status_sent: Mutex<Option<Vec<Option<[u8; 3]>>>>,
     prefs_path: PathBuf,
+    /// Inhalt des zuletzt gebauten Tray-Menüs
+    tray_sig: Mutex<String>,
     /// zuletzt ans Board geschickter Ruhezustand (None = unbekannt, z. B. nach Verbinden)
     sleep_sent: Mutex<Option<bool>>,
     /// letzter Tastendruck am Board – auch host-Tasten, die am PC keine Eingabe erzeugen
@@ -133,6 +137,7 @@ impl Shared {
         Arc::new(Shared {
             state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, ..Default::default() }),
             prefs_path,
+            tray_sig: Mutex::new(String::new()),
             sleep_sent: Mutex::new(None),
             last_key: Mutex::new(Instant::now()),
             now_playing: NowPlaying::start(),
@@ -163,7 +168,37 @@ impl Shared {
 
     fn emit_state(&self, app: &AppHandle) {
         let s = self.state.lock().unwrap().clone();
+        self.refresh_tray(app, &s);
         let _ = app.emit("state", s);
+    }
+
+    /// Tray-Menü neu bauen, wenn sich Status, Profile oder Test-Modus geändert haben.
+    pub fn refresh_tray(&self, app: &AppHandle, s: &State) {
+        let sig = crate::tray::signature(s);
+        let mut last = self.tray_sig.lock().unwrap();
+        if *last == sig {
+            return;
+        }
+        let Some(tray) = app.tray_by_id("tray") else { return }; // noch nicht gebaut – später erneut
+        if let Ok(menu) = crate::tray::build(app, s) {
+            let _ = tray.set_menu(Some(menu));
+            *last = sig;
+        }
+    }
+
+    pub fn tray_sig_reset(&self) -> std::sync::MutexGuard<'_, String> {
+        self.tray_sig.lock().unwrap()
+    }
+
+    pub fn snapshot(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+
+    /// Profil fest einstellen (Tray, Oberfläche) oder zurück auf automatisch.
+    pub fn set_profile_pin(&self, app: &AppHandle, pin: Option<String>) {
+        self.state.lock().unwrap().profile_pin = pin;
+        self.sync_profile(app);
+        self.emit_state(app);
     }
 
     /// Anfrage ans Board schicken; Antwort kommt auf dem zurückgegebenen Kanal (oder nie, wenn getrennt).
@@ -336,6 +371,12 @@ impl Shared {
     }
 
     pub fn delete_profile(&self, app: &AppHandle, id: String) -> Result<(), String> {
+        {
+            let mut s = self.state.lock().unwrap();
+            if s.profile_pin.as_deref() == Some(id.as_str()) {
+                s.profile_pin = None; // fest eingestelltes Profil weg → wieder automatisch
+            }
+        }
         self.edit_profiles(app, |list| list.retain(|p| p.id != id))
     }
 
@@ -366,7 +407,7 @@ impl Shared {
                 changed = true;
             }
             let v8 = s.connection == "connected" && s.proto.unwrap_or(0) >= 8;
-            let profile = s.last_exe.as_deref().and_then(|e| keymap::profile_for(&s.profiles, e)).filter(|_| v8);
+            let profile = keymap::pick_profile(&s.profiles, s.profile_pin.as_deref(), s.last_exe.as_deref()).filter(|_| v8);
             let active = profile.map(|p| p.id.clone());
             let msg = profile.map(Profile::set_profile_msg).unwrap_or_else(|| json!({"cmd": "set_profile", "keys": null}));
             if active != s.active_profile {

@@ -1,6 +1,7 @@
 mod sounds;
 mod status;
 mod sleep;
+mod tray;
 mod audio;
 mod actions;
 mod app;
@@ -18,7 +19,6 @@ mod programs;
 use app::{Shared, State};
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -58,6 +58,11 @@ fn live_images(shared: S) -> std::collections::BTreeMap<u8, String> {
 #[tauri::command]
 fn set_sleep_prefs(app: AppHandle, shared: S, prefs: sleep::Prefs) -> Result<(), String> {
     shared.set_sleep_prefs(&app, prefs)
+}
+
+#[tauri::command]
+fn set_profile_pin(app: AppHandle, shared: S, pin: Option<String>) {
+    shared.set_profile_pin(&app, pin);
 }
 
 #[tauri::command]
@@ -233,26 +238,40 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, save_profile, delete_profile, flip_toggle, set_sleep_prefs, set_oled_live, live_images, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, save_profile, delete_profile, flip_toggle, set_profile_pin, set_sleep_prefs, set_oled_live, live_images, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let shared = Shared::new(dir.join("actions.json"));
             shared.start(app.handle().clone());
+            let menu = tray::build(app.handle(), &shared.snapshot())?;
             app.manage(shared);
 
-            let open = MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().cloned().expect("App-Icon fehlt"))
                 .tooltip("MacroBoard")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, e| match e.id.as_ref() {
-                    "open" => open_window(app),
-                    "quit" => quit_app(app),
-                    _ => {}
+                .on_menu_event(|app, e| {
+                    let shared = app.state::<Arc<Shared>>();
+                    match e.id.as_ref() {
+                        "open" => open_window(app),
+                        "quit" => quit_app(app),
+                        "stop" => shared.stop_sounds(),
+                        "rescan" => shared.rescan(),
+                        "test" => {
+                            let on = !shared.snapshot().test_mode;
+                            let _ = shared.set_test_mode(app, on);
+                        }
+                        id if id.starts_with("pin:") => {
+                            let pin = &id[4..];
+                            shared.set_profile_pin(app, (pin != "auto").then(|| pin.to_string()));
+                        }
+                        _ => {}
+                    }
+                    // Häkchen sofort richtig, auch wenn sich am Zustand nichts geändert hat
+                    *shared.tray_sig_reset() = String::new();
+                    shared.refresh_tray(app, &shared.snapshot());
                 })
                 .on_tray_icon_event(|tray, e| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
