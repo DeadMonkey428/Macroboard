@@ -9,9 +9,10 @@
   const supported = $derived($appState?.connection === "connected" && ($appState?.proto ?? 0) >= 5 && !$appState?.update_mode);
 
   async function toggle() {
+    const starting = !on; // vor dem await merken – ein Zustands-Update kann `on` schon umgestellt haben
     try {
-      await invoke("set_test_mode", { on: !on });
-      if (!on) {
+      await invoke("set_test_mode", { on: starting });
+      if (starting) {
         testLog.set([]);
         onopen?.();
       }

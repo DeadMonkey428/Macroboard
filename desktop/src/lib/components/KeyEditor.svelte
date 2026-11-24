@@ -273,6 +273,8 @@
         onclick={() => { setEntry({ type: "host" }); setAction(index, { kind: "mic", target: "", args: "", label: "" }); }}><Icon name="micoff" />Mikro stumm</button>
     </div>
     <div class="info"><Icon name="info" />Lauter und Leiser wiederholen sich beim Halten. „Stumm“ und „Mikro stumm“ leuchten rot, solange stumm.</div>
+  {:else}
+    <div class="info"><Icon name="none" />Diese {$current.gesture === "tap" ? "Taste" : "Geste"} tut nichts.</div>
   {/if}
 
   {#if $appState?.displays.includes(index) && !$current.profile}

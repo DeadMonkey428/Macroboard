@@ -10,7 +10,7 @@
       case "connected":
         return s.dirty ? { cls: "live", text: `Live · ${s.port}` } : { cls: "ok", text: `Gespeichert · ${s.port}` };
       case "too_old":
-        return { cls: "is-bad", text: `Firmware zu alt (${s.port})` };
+        return { cls: "is-bad", text: `Firmware zu alt (${s.port}) – unter Optionen aktualisieren` };
       case "lost":
         return { cls: "is-bad", text: "Verbindung verloren – suche …" };
       default:
