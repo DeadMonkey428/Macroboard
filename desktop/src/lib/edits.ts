@@ -54,6 +54,11 @@ export function actionDiff(from: Record<string, Action>, to: Record<string, Acti
   return slots.filter((s) => JSON.stringify(from[s] ?? null) !== JSON.stringify(to[s] ?? null)).map((s) => [s, to[s] ?? null]);
 }
 
+/** Neue Beschriftung für alle Tasten, die diesen Sound spielen. */
+export function relabelSound(actions: Record<string, Action>, id: string, name: string): Record<string, Action> {
+  return Object.fromEntries(Object.entries(actions).map(([k, a]) => [k, a.kind === "sound" && a.target === id ? { ...a, label: name } : a]));
+}
+
 /** Rückgängig-Stapel: Änderungen kurz hintereinander (ein Klick = mehrere Schreibvorgänge) zählen als eine. */
 export class UndoStack<T> {
   private items: T[] = [];
@@ -66,6 +71,10 @@ export class UndoStack<T> {
       if (this.items.length > this.max) this.items.shift();
     }
     this.last = now;
+  }
+  /** Alle gemerkten Stände anpassen (z. B. neuer Sound-Name), damit Rückgängig ihn nicht zurückholt. */
+  rewrite(f: (v: T) => T) {
+    this.items = this.items.map(f);
   }
   pop(): T | undefined {
     this.last = -Infinity;

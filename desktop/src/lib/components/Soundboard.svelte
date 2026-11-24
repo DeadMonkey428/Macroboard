@@ -2,7 +2,7 @@
   // Sounds-Seite: alle Sounds als Kacheln – suchen, probehören, verwalten.
   import { invoke } from "@tauri-apps/api/core";
   import { ask, open } from "@tauri-apps/plugin-dialog";
-  import { appState, lastError, setAction, type Sound } from "$lib/store";
+  import { appState, lastError, relabelSoundEverywhere, type Sound } from "$lib/store";
   import { filterSounds, keysFor } from "$lib/soundboard";
   import { slotLabel } from "$lib/keymap";
   import Icon from "./Icon.svelte";
@@ -54,7 +54,7 @@
     if (!name.trim() || name.trim() === s.name) return;
     run(invoke("update_sound", { id: s.id, name: name.trim() }));
     // Tasten mit diesem Sound zeigen den neuen Namen (Board-Abbild, OLED)
-    for (const k of keysFor(actions, s.id)) setAction(k, { ...actions[k], label: name.trim() });
+    relabelSoundEverywhere(s.id, name.trim());
   }
 
   async function remove(s: Sound) {

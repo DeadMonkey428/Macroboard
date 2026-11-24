@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UndoStack, actionDiff, clearKey, keyBundle, putBundle, swapKeys } from "./edits";
+import { UndoStack, actionDiff, clearKey, keyBundle, putBundle, relabelSound, swapKeys } from "./edits";
 import type { Keymap } from "./keymap";
 import type { Action } from "./store";
 
@@ -81,5 +81,27 @@ describe("UndoStack", () => {
     expect(u.size).toBe(2);
     expect(u.pop()).toBe(3);
     expect(u.pop()).toBe(2);
+  });
+});
+
+describe("Sound umbenennen", () => {
+  it("ändert die Beschriftung aller Tasten mit diesem Sound, sonst nichts", () => {
+    const snd = (target: string, label: string): Action => ({ kind: "sound", target, args: "", label });
+    const before = { "0": snd("s1", "alt"), "3.hold": snd("s1", "alt"), "4": snd("s2", "andere"), "5": act("s1") };
+    const after = relabelSound(before, "s1", "neu");
+    expect(after["0"].label).toBe("neu");
+    expect(after["3.hold"].label).toBe("neu");
+    expect(after["4"].label).toBe("andere");
+    expect(after["5"].label).toBe(""); // Programm mit gleichem Ziel bleibt
+    expect(before["0"].label).toBe("alt");
+  });
+
+  it("schreibt auch frühere Stände im Rückgängig-Stapel um", () => {
+    const u = new UndoStack<number>();
+    u.push(1, 0);
+    u.push(2, 1000);
+    u.rewrite((v) => v * 10);
+    expect(u.pop()).toBe(20);
+    expect(u.pop()).toBe(10);
   });
 });

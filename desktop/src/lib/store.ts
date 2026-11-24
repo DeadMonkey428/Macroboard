@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Leds } from "./leds";
 import { entryAt, parseSlot, slotId, withEntry, type Gesture, type Keymap, type Layer } from "./keymap";
 import { describeAction, pushLog, type LogEntry } from "./testLog";
-import { UndoStack, actionDiff, clearKey, keyBundle, putBundle, swapKeys, type Bundle, type Mapped } from "./edits";
+import { UndoStack, actionDiff, clearKey, keyBundle, putBundle, relabelSound, swapKeys, type Bundle, type Mapped } from "./edits";
 
 /** Eintrag ohne Gesten. layer = Ebene 2, solange gehalten (v8). */
 export type PlainEntry =
@@ -210,6 +210,18 @@ function editKeys(change: (m: Mapped, layer: Layer) => Mapped) {
   if (!snap) return;
   remember();
   writeMapped(snap.profile, change({ map: snap.map, actions: snap.actions }, effective(get(appState), get(view)).layer));
+}
+
+/** Sound umbenannt: Tasten in Standard und allen Profilen zeigen den neuen Namen, auch nach Rückgängig. */
+export function relabelSoundEverywhere(id: string, name: string) {
+  const s = get(appState);
+  if (!s) return;
+  for (const [slot, a] of actionDiff(s.actions.keys, relabelSound(s.actions.keys, id, name))) setAction(slot, a);
+  for (const p of s.profiles ?? []) {
+    const next = relabelSound(p.actions.keys, id, name);
+    if (actionDiff(p.actions.keys, next).length) editProfile(p.id, (x) => (x.actions.keys = next));
+  }
+  undoStack.rewrite((snap) => ({ ...snap, actions: relabelSound(snap.actions, id, name) }));
 }
 
 export function undo() {
