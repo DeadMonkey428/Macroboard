@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v9 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v10 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
 
@@ -7,7 +7,7 @@ from leds import FX
 KEY_COUNT = 9
 MAX_LINE = 4096
 NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
-HELLO = {"ok": True, "device": "macroboard", "proto": 9, "fw": "circuitpython-0.12", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.13", "keys": 9}
 
 
 class Mode:
@@ -15,7 +15,8 @@ class Mode:
     status = Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über allen Effekten,
     profile = Tasten des Programm-Profils ({"keys", "layer"}) statt der Config-Tasten,
     taps = Kurzdrücke vom PC (Makros), main.py führt sie aus und leert die Liste,
-    live = Tasten, deren OLED gerade ein Live-Bild vom PC zeigt (statt des gespeicherten Icons)."""
+    live = Tasten, deren OLED gerade ein Live-Bild vom PC zeigt (statt des gespeicherten Icons),
+    sleep = Ruhezustand (PC gesperrt/inaktiv): LEDs aus, OLEDs abgeschaltet."""
 
     def __init__(self):
         self.test = False
@@ -23,6 +24,7 @@ class Mode:
         self.profile = None
         self.taps = []
         self.live = set()
+        self.sleep = False
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
@@ -373,6 +375,12 @@ def handle_line(line, config, time_ms=0, icons=None, files=None, mode=None):
             return error_response("on muss true/false sein"), None, False
         mode.test = on
         return _resp({"ok": True, "test_mode": on}), None, False
+    if cmd == "set_sleep":
+        on = msg.get("on")
+        if type(on) is not bool or mode is None:
+            return error_response("on muss true/false sein"), None, False
+        mode.sleep = on
+        return _resp({"ok": True}), None, False
     if cmd == "set_status":
         try:
             colors = _list(msg.get("colors"), "colors")

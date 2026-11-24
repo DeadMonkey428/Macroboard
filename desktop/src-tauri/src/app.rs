@@ -65,6 +65,9 @@ pub struct State {
     pub oled_live: std::collections::BTreeMap<u8, Widget>,
     /// Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (nur RAM)
     pub toggles: status::Toggles,
+    /// Ruhezustand: Einstellungen und ob das Board gerade schläft
+    pub prefs: crate::sleep::Prefs,
+    pub asleep: bool,
 }
 
 impl State {
@@ -92,6 +95,11 @@ pub struct Shared {
     audio: AudioMonitor,
     /// Zuletzt ans Board geschickte Status-Farben; None = nach dem Verbinden neu schicken
     status_sent: Mutex<Option<Vec<Option<[u8; 3]>>>>,
+    prefs_path: PathBuf,
+    /// zuletzt ans Board geschickter Ruhezustand (None = unbekannt, z. B. nach Verbinden)
+    sleep_sent: Mutex<Option<bool>>,
+    /// letzter Tastendruck am Board – auch host-Tasten, die am PC keine Eingabe erzeugen
+    last_key: Mutex<Instant>,
     profiles_path: PathBuf,
     /// Zuletzt ans Board geschicktes Profil (Some(None) = Standard); None = neu schicken
     profile_sent: Mutex<Option<Option<String>>>,
@@ -120,8 +128,13 @@ impl Shared {
         let sounds = Library::load(&sounds_path);
         let profiles_path = actions_path.with_file_name("profiles.json");
         let profiles = keymap::load(&profiles_path);
+        let prefs_path = actions_path.with_file_name("prefs.json");
+        let prefs = crate::sleep::load(&prefs_path);
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, ..Default::default() }),
+            prefs_path,
+            sleep_sent: Mutex::new(None),
+            last_key: Mutex::new(Instant::now()),
             now_playing: NowPlaying::start(),
             cpu: Mutex::new((CpuMeter::default(), None)),
             live_sent: Mutex::new(Default::default()),
@@ -346,6 +359,7 @@ impl Shared {
             let mut changed = false;
             if let Some((pid, exe)) = fg
                 && pid != std::process::id()
+                && exe != "lockapp.exe" // Sperrbildschirm ist kein Programm für Profile
                 && s.last_exe.as_deref() != Some(exe.as_str())
             {
                 s.last_exe = Some(exe);
@@ -745,6 +759,7 @@ impl Shared {
             s.proto = hello.map(|h| h.proto);
         }
         *self.status_sent.lock().unwrap() = None; // Board hat nach Neustart/Trennen keinen Status mehr
+        *self.sleep_sent.lock().unwrap() = None; // … und ist wach
         *self.profile_sent.lock().unwrap() = None; // … und kein Profil
         self.clear_live(app); // … und keine Live-Bilder
         self.emit_state(app);
@@ -828,6 +843,7 @@ impl Shared {
     fn on_event(self: &Arc<Self>, app: &AppHandle, ev: Event) {
         let (slot, kind) = match ev {
             Event::Key { key, down } => {
+                *self.last_key.lock().unwrap() = Instant::now();
                 let _ = app.emit("key", json!({"key": key, "down": down}));
                 let s = self.state.lock().unwrap();
                 if !down || s.proto.unwrap_or(0) >= 8 {
@@ -851,6 +867,34 @@ impl Shared {
         let Some(action) = action else { return };
         let (me, app) = (self.clone(), app.clone());
         thread::spawn(move || me.run_action(&app, &slot, &action));
+    }
+
+    /// Ruhezustand prüfen (PC gesperrt / unbenutzt) und bei Änderung ans Board (ab v10) und an die Oberfläche.
+    fn sync_sleep(&self, app: &AppHandle) {
+        let locked = keymap::foreground().is_some_and(|(_, e)| e == "lockapp.exe");
+        let idle = crate::sleep::system_idle_secs().min(self.last_key.lock().unwrap().elapsed().as_secs());
+        let (want, send, changed) = {
+            let mut s = self.state.lock().unwrap();
+            let want = crate::sleep::want_sleep(&s.prefs, locked, idle);
+            let changed = s.asleep != want;
+            s.asleep = want;
+            (want, s.connection == "connected" && s.proto.unwrap_or(0) >= 10, changed)
+        };
+        if changed {
+            self.emit_state(app);
+        }
+        let mut sent = self.sleep_sent.lock().unwrap();
+        if send && *sent != Some(want) && self.send(json!({"cmd": "set_sleep", "on": want})).is_some() {
+            *sent = Some(want);
+        }
+    }
+
+    pub fn set_sleep_prefs(&self, app: &AppHandle, prefs: crate::sleep::Prefs) -> Result<(), String> {
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.emit_state(app);
+        self.sync_sleep(app);
+        Ok(())
     }
 
     /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
@@ -942,6 +986,9 @@ impl Shared {
             thread::sleep(TIMER_TICK);
             if tick % 6 == 0 {
                 self.sync_profile(&app); // ~3× pro Sekunde reicht für einen Programmwechsel
+            }
+            if tick % 20 == 0 {
+                self.sync_sleep(&app);
             }
             if tick % 20 == 0 {
                 let mut c = self.cpu.lock().unwrap();

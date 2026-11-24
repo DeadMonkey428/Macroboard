@@ -109,6 +109,12 @@
     if (ok) invoke<string>("import_backup", { path }).then((m) => (backupMsg = m), (e) => lastError.set(String(e)));
   }
 
+  // --- Ruhezustand ---
+  const prefs = $derived($appState?.prefs ?? { sleep_lock: true, idle_min: 15 });
+  function setPrefs(change: Partial<{ sleep_lock: boolean; idle_min: number }>) {
+    invoke("set_sleep_prefs", { prefs: { ...prefs, ...change } }).catch((e) => lastError.set(String(e)));
+  }
+
   // --- Autostart ---
   let autostart = $state(false);
   async function toggleAutostart() {
@@ -167,6 +173,22 @@
     </div>
     {#if backupMsg}<p class="hint ok-text">{backupMsg}</p>{/if}
     <div class="ctx-sub">Eine Datei mit Belegung, Beleuchtung, Profilen, Makros, OLED-Bildern und Sounds – für ein zweites Board oder einen neuen PC.</div>
+  </div>
+
+  <div class="set-sec">
+    <div class="sec-h">Ruhezustand</div>
+    <label class="check"><input type="checkbox" checked={prefs.sleep_lock}
+      onchange={(e) => setPrefs({ sleep_lock: e.currentTarget.checked })} />LEDs und Displays aus, wenn der PC gesperrt ist</label>
+    <div class="row wrap">
+      <span class="ctx-sub">Bei Inaktivität ausschalten nach</span>
+      <div class="seg" role="group" aria-label="Inaktivität">
+        {#each [[0, "Nie"], [5, "5 min"], [15, "15 min"], [30, "30 min"], [60, "60 min"]] as [m, name]}
+          <button class:is-on={prefs.idle_min === m} aria-pressed={prefs.idle_min === m} onclick={() => setPrefs({ idle_min: Number(m) })}>{name}</button>
+        {/each}
+      </div>
+    </div>
+    <div class="ctx-sub">Schützt die OLEDs vor Einbrennen. Ein Tastendruck oder eine Eingabe am PC weckt das Board.</div>
+    {#if ($appState?.proto ?? 99) < 10}<p class="hint warn-text">Braucht Firmware 0.13 – oben aktualisieren.</p>{/if}
   </div>
 
   <div class="set-sec">

@@ -1,0 +1,84 @@
+//! Ruhezustand: LEDs und OLEDs aus, wenn der PC gesperrt oder eine Weile unbenutzt ist (Firmware `set_sleep`, v10).
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Prefs {
+    /// aus, solange der PC gesperrt ist
+    #[serde(default = "yes")]
+    pub sleep_lock: bool,
+    /// aus nach so vielen Minuten ohne Eingabe; 0 = nie
+    #[serde(default = "fifteen")]
+    pub idle_min: u32,
+}
+
+fn yes() -> bool {
+    true
+}
+fn fifteen() -> u32 {
+    15
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { sleep_lock: true, idle_min: 15 }
+    }
+}
+
+pub fn want_sleep(p: &Prefs, locked: bool, idle_secs: u64) -> bool {
+    (p.sleep_lock && locked) || (p.idle_min > 0 && idle_secs >= u64::from(p.idle_min) * 60)
+}
+
+pub fn load(path: &Path) -> Prefs {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save(path: &Path, p: &Prefs) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
+    crate::actions::write_atomic(path, json.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Sekunden seit der letzten Eingabe an diesem PC (Tastatur, Maus – auch Board-Tasten, die tippen).
+#[cfg(windows)]
+pub fn system_idle_secs() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: Struktur mit gesetzter Größe, nur lesender Aufruf
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return 0;
+    }
+    u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime)) / 1000
+}
+
+#[cfg(not(windows))]
+pub fn system_idle_secs() -> u64 {
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schlaeft_bei_sperre_oder_nach_der_wartezeit() {
+        let p = Prefs::default();
+        assert!(want_sleep(&p, true, 0));
+        assert!(!want_sleep(&p, false, 14 * 60 + 59));
+        assert!(want_sleep(&p, false, 15 * 60));
+        let off = Prefs { sleep_lock: false, idle_min: 0 };
+        assert!(!want_sleep(&off, true, 99_999));
+    }
+
+    #[test]
+    fn einstellungen_laden_mit_standard() {
+        let d = std::env::temp_dir().join(format!("mb-prefs-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let f = d.join("prefs.json");
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(load(&f), Prefs::default());
+        std::fs::write(&f, r#"{"idle_min":5}"#).unwrap();
+        assert_eq!(load(&f), Prefs { sleep_lock: true, idle_min: 5 });
+        save(&f, &Prefs { sleep_lock: false, idle_min: 30 }).unwrap();
+        assert_eq!(load(&f), Prefs { sleep_lock: false, idle_min: 30 });
+    }
+}

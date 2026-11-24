@@ -373,3 +373,7 @@ textarea.input{height:auto;min-height:72px;padding:8px 10px;resize:vertical;line
 .tog-h{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--text-dim)}
 .tog-h i{width:12px;height:12px;border-radius:50%}
 .sw-sm{width:20px;height:20px}
+.is-asleep .led,.is-asleep .ledline{opacity:0!important}
+.is-asleep .oled canvas{opacity:0}
+.is-asleep .lled i{background:#3f3f43!important;box-shadow:none!important}
+.sleep-note{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim);font-weight:600}

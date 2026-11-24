@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v9
+# MacroBoard Protokoll v10
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":9,"fw":"circuitpython-0.12","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":10,"fw":"circuitpython-0.13","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -145,3 +145,9 @@ Ein Wert außerhalb des Bereichs lehnt die Config ab.
 
 Die Standards ergeben das Bild von Firmware 0.11. Ausnahme ist `twinkle`: Dort sind andere Tasten an, im Mittel aber
 ähnlich viele. Schickt eine App `leds` ohne `fx`, bleiben die gespeicherten Einstellungen erhalten.
+
+## Ruhezustand (v10, Firmware 0.13)
+
+`{"cmd":"set_sleep","on":true|false}` → `{"ok":true}`. Gilt nur im RAM: LEDs aus, OLEDs abgeschaltet (Inhalt bleibt).
+Die App schickt es, wenn der PC gesperrt ist oder eine einstellbare Zeit lang keine Eingabe kam. Schließt die App den
+Datenkanal (DTR), wacht das Board sofort auf.

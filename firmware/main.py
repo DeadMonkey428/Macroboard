@@ -319,7 +319,7 @@ def poll_serial():
         if line is protocol.LineBuffer.TOO_LONG:
             data_port.write(protocol.error_response("line too long"))
             continue
-        was_test, was_profile = mode.test, mode.profile
+        was_test, was_profile, was_sleep = mode.test, mode.profile, mode.sleep
         resp, new, save = protocol.handle_line(line, config, clock_ms % protocol.EFFECT_WRAP_MS, icons,
                                                file_writer, mode)
         if mode.test and not was_test:
@@ -330,6 +330,8 @@ def poll_serial():
                 store(new)
         elif mode.profile is not was_profile:
             use_keys()
+        if mode.sleep != was_sleep:
+            oled_power(not mode.sleep)
         taps, mode.taps = mode.taps, []  # erst leeren: ein HID-Fehler darf sie nicht beim nächsten Befehl wiederholen
         for codes, cc in taps:  # Kurzdrücke aus Makros – vor der Antwort, damit sie vor folgendem Text ankommen
             run([("press", codes, cc), ("release", codes, cc)])  # run() lässt sie im Test-Modus weg
@@ -362,7 +364,7 @@ last_frame = 0
 last_tick = supervisor.ticks_ms()
 clock_ms = 0  # eigene ms-Uhr ohne Überlauf: Tasten-Wiederholung und Effekt-Uhr
 
-print("MacroBoard läuft (Protokoll v8).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
+print("MacroBoard läuft (Protokoll v10).", "Datenkanal aktiv." if data_port else "Kein Datenkanal – Board einmal neu einstecken.")
 
 def tick():
     global last_frame, last_tick, clock_ms, signal
@@ -372,7 +374,7 @@ def tick():
 
     if data_port is not None:
         poll_serial()
-        if not data_port.connected and (mode.test or any(mode.status) or mode.profile or mode.live):
+        if not data_port.connected and (mode.test or any(mode.status) or mode.profile or mode.live or mode.sleep):
             mode.test = False  # App weg → nie ein unbemerkt „stummes“ Board
             mode.status = [None] * 9  # … kein veraltetes Status-Licht
             mode.profile = None  # … wieder die gespeicherte Belegung
@@ -380,7 +382,10 @@ def tick():
             for key in mode.live:  # … und keine stehengebliebene Uhr
                 icons.restore(key)
             mode.live = set()
-            print("Test-Modus, Status, Profil und Live-OLED aus (Datenkanal geschlossen)")
+            if mode.sleep:  # … und nie ein dunkles Board ohne App
+                mode.sleep = False
+                oled_power(True)
+            print("Test-Modus, Status, Profil, Live-OLED und Ruhezustand aus (Datenkanal geschlossen)")
 
     for i, btn in enumerate(buttons):
         state = not btn.value
@@ -418,6 +423,8 @@ def tick():
             pixels.brightness = base
         if signal:
             pass
+        elif mode.sleep:  # Ruhezustand: PC gesperrt oder inaktiv
+            pixels.fill((0, 0, 0))
         elif UPDATE_MODE:  # Update-Modus deutlich anzeigen: alle Tasten gelb, langsam pulsierend
             f = 0.2 + 0.8 * (1 - abs((clock_ms % 2000) - 1000) / 1000)
             pixels.fill((int(255 * f), int(160 * f), 0))
@@ -427,6 +434,12 @@ def tick():
             pixels[:] = [px[i] if c is None else tuple(c) for i, c in enumerate(mode.status)]  # Status vom PC gewinnt
         pixels.show()
 
+
+
+def oled_power(on):
+    """Ruhezustand: Displays ab-/anschalten (Inhalt bleibt im Display-RAM)."""
+    for key in oleds:
+        oled_call(key, lambda o, on: o.poweron() if on else o.poweroff(), on)
 
 
 def release_all():

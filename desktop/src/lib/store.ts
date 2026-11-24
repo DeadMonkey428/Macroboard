@@ -92,6 +92,9 @@ export interface AppState {
   oled_live: Record<string, LiveWidget>;
   /** Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (je Slot) */
   toggles: Record<string, boolean>;
+  /** Ruhezustand: Einstellungen und ob das Board gerade schläft */
+  prefs: { sleep_lock: boolean; idle_min: number };
+  asleep: boolean;
 }
 
 export type LiveWidget = "clock" | "cpu" | "volume" | "song";

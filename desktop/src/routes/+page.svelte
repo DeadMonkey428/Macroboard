@@ -113,8 +113,11 @@
       <div class="page-wrap"><Soundboard /></div>
     {:else}
       <div class="main">
-        <div class="stage" class:is-offline={!connected}>
+        <div class="stage" class:is-offline={!connected} class:is-asleep={connected && $appState?.asleep}>
           <BoardView bind:selected bind:keyEls {dropKey} />
+          {#if connected && $appState?.asleep}
+            <div class="sleep-note" role="status"><Icon name="moon" />Board schläft – PC gesperrt oder unbenutzt. LEDs und Displays sind aus.</div>
+          {/if}
           {#if !connected}
             <div class="offline-note" role="status">
               <Icon name="warn" />
