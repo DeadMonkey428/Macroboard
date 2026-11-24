@@ -12,6 +12,10 @@
   const profiles = $derived(s?.profiles ?? []);
   const p = $derived($current.profile);
   const activeName = $derived(profiles.find((x) => x.id === s?.active_profile)?.name ?? "Standard");
+  // Warum gerade dieses Profil gilt: das zuletzt aktive Programm (MacroBoard selbst zählt nicht)
+  const why = $derived(
+    s?.active_profile ? `${s.last_exe ?? "Programm"} im Vordergrund` : s?.last_exe ? `kein Profil für ${s.last_exe}` : "kein Programm-Profil aktiv",
+  );
   let newExe = $state("");
 
   // Profil weg (gelöscht) → zurück auf Standard
@@ -59,7 +63,7 @@
     {#each profiles as x}<option value={x.id}>{x.name}{s?.active_profile === x.id ? " ●" : ""}</option>{/each}
   </select>
   <button class="btn btn-sm" disabled={!v8} onclick={create} title="Neues Profil (Kopie der Standard-Belegung)"><Icon name="plus" />Profil</button>
-  {#if v8}<span class="why"><span class="act"><i></i></span>am Board: <b>{activeName}</b></span>{/if}
+  {#if v8}<span class="why"><span class="act"><i></i></span>am Board: <b>{activeName}</b> · {why}</span>{/if}
 {:else if !v8 && s?.connection === "connected"}
   <div class="profrow"><Icon name="info" />Profile je Programm, Ebene 2, Halten/Doppelt und Makros brauchen Firmware 0.11 – unter Optionen aktualisieren.</div>
 {:else if p}

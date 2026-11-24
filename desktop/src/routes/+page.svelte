@@ -115,6 +115,16 @@
       <div class="main">
         <div class="stage" class:is-offline={!connected}>
           <BoardView bind:selected bind:keyEls {dropKey} />
+          {#if !connected}
+            <div class="offline-note" role="status">
+              <Icon name="warn" />
+              {$appState?.connection === "too_old"
+                ? "Firmware zu alt – unter Optionen aktualisieren."
+                : $appState?.connection === "lost"
+                  ? "Verbindung verloren – MacroBoard sucht weiter. Kabel prüfen oder neu suchen."
+                  : "Kein Board gefunden – einstecken oder oben „Neu suchen“."}
+            </div>
+          {/if}
         </div>
         <aside class="side" aria-label="Editor">
           {#if $appState?.test_mode}
