@@ -438,7 +438,7 @@ def tick():
 
 def oled_power(on):
     """Ruhezustand: Displays ab-/anschalten (Inhalt bleibt im Display-RAM)."""
-    for key in oleds:
+    for key in list(oleds):  # oled_call entfernt ein ausgefallenes Display aus oleds
         oled_call(key, lambda o, on: o.poweron() if on else o.poweroff(), on)
 
 

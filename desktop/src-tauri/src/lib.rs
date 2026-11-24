@@ -275,7 +275,7 @@ pub fn run() {
                         _ => {}
                     }
                     // Häkchen sofort richtig, auch wenn sich am Zustand nichts geändert hat
-                    *shared.tray_sig_reset() = String::new();
+                    shared.forget_tray();
                     shared.refresh_tray(app, &shared.snapshot());
                 })
                 .on_tray_icon_event(|tray, e| {

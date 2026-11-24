@@ -175,19 +175,20 @@ impl Shared {
     /// Tray-Menü neu bauen, wenn sich Status, Profile oder Test-Modus geändert haben.
     pub fn refresh_tray(&self, app: &AppHandle, s: &State) {
         let sig = crate::tray::signature(s);
-        let mut last = self.tray_sig.lock().unwrap();
-        if *last == sig {
+        if *self.tray_sig.lock().unwrap() == sig {
             return;
         }
         let Some(tray) = app.tray_by_id("tray") else { return }; // noch nicht gebaut – später erneut
+        // ohne gehaltene Sperre bauen: Tauri erledigt das auf dem Hauptthread und wartet darauf
         if let Ok(menu) = crate::tray::build(app, s) {
             let _ = tray.set_menu(Some(menu));
-            *last = sig;
+            *self.tray_sig.lock().unwrap() = sig;
         }
     }
 
-    pub fn tray_sig_reset(&self) -> std::sync::MutexGuard<'_, String> {
-        self.tray_sig.lock().unwrap()
+    /// Tray-Menü beim nächsten Abgleich sicher neu bauen (Häkchen nach einem Klick).
+    pub fn forget_tray(&self) {
+        self.tray_sig.lock().unwrap().clear();
     }
 
     pub fn snapshot(&self) -> State {
@@ -916,10 +917,11 @@ impl Shared {
         let idle = crate::sleep::system_idle_secs().min(self.last_key.lock().unwrap().elapsed().as_secs());
         let (want, send, changed) = {
             let mut s = self.state.lock().unwrap();
-            let want = crate::sleep::want_sleep(&s.prefs, locked, idle);
+            let can = s.connection == "connected" && s.proto.unwrap_or(0) >= 10; // ältere Firmware kann nicht schlafen
+            let want = can && crate::sleep::want_sleep(&s.prefs, locked, idle);
             let changed = s.asleep != want;
             s.asleep = want;
-            (want, s.connection == "connected" && s.proto.unwrap_or(0) >= 10, changed)
+            (want, can, changed)
         };
         if changed {
             self.emit_state(app);
