@@ -1,7 +1,7 @@
 <script lang="ts">
   // Das Gerät: Ebene/Geste umschalten (gilt für alle 9 Tasten), Tastenkappen mit LED-Glühen und OLED.
   import { onMount } from "svelte";
-  import { appState, current, keyLayout, oledLive, pressedKeys, releasedAt, view } from "$lib/store";
+  import { appState, clearKeyAt, copyKey, copyKeyTo, current, keyClip, keyLayout, oledEditor, oledLive, pasteKey, pressedKeys, releasedAt, swapKey, undo, view } from "$lib/store";
   import { boardTime, frame, type RGB } from "$lib/leds";
   import { keyFace, keyGlyph } from "$lib/labels";
   import { entryAt, type Gesture } from "$lib/keymap";
@@ -30,6 +30,78 @@
       set(false);
       releasedAt.update((p) => p.map((v, k) => (k === i ? Date.now() : v)));
     }, 150);
+  }
+
+  // --- Kontextmenü, Tauschen, Ziehen (Zeiger statt HTML-Drag: das fängt Tauri fürs Datei-Ablegen ab), Tastenkürzel ---
+  let menu: { x: number; y: number; key: number } | null = $state(null);
+  let swapFrom: number | null = $state(null);
+  let drag: { from: number; x: number; y: number; on: boolean; over: number | null } | null = $state(null);
+  let dragged = false;
+  const keyUnder = (x: number, y: number) => {
+    const i = keyEls.indexOf(document.elementFromPoint(x, y)?.closest(".key") as HTMLElement);
+    return i >= 0 ? i : null;
+  };
+  function openMenu(e: MouseEvent, i: number) {
+    e.preventDefault();
+    selected = i;
+    swapFrom = null;
+    menu = { x: Math.min(e.clientX, innerWidth - 240), y: Math.min(e.clientY, innerHeight - 340), key: i };
+  }
+  function run(f: () => void) {
+    menu = null;
+    f();
+  }
+  function pick(i: number) {
+    if (dragged) return;
+    if (swapFrom !== null) {
+      swapKey(swapFrom, i);
+      swapFrom = null;
+    } else tap(i);
+    selected = i;
+  }
+  function down(e: PointerEvent, i: number) {
+    if (e.button === 0) drag = { from: i, x: e.clientX, y: e.clientY, on: false, over: null };
+  }
+  function move(e: PointerEvent) {
+    if (!drag) return;
+    if (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) drag.on = true;
+    if (drag.on) drag.over = keyUnder(e.clientX, e.clientY);
+  }
+  function up(e: PointerEvent) {
+    if (drag?.on) {
+      dragged = true; // der folgende Klick (zurück auf dieselbe Taste) wählt nicht aus
+      setTimeout(() => (dragged = false));
+      if (drag.over !== null && drag.over !== drag.from) {
+        (e.altKey ? copyKeyTo : swapKey)(drag.from, drag.over);
+        selected = drag.over;
+      }
+    }
+    drag = null;
+  }
+  function keydown(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (t.closest?.("input, textarea, select, [contenteditable]") || $oledEditor !== null || $appState?.test_mode) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const arrows: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+    if (e.key === "Escape") {
+      menu = null;
+      swapFrom = null;
+    } else if (ctrl && k === "z") undo();
+    else if (ctrl && k === "c") copyKey(selected);
+    else if (ctrl && k === "v") pasteKey(selected);
+    else if (e.key === "Delete") clearKeyAt(selected);
+    else if (!ctrl && !e.altKey && /^[1-9]$/.test(e.key)) selected = Number(e.key) - 1;
+    else if (!ctrl && e.key in arrows) {
+      const n = selected + arrows[e.key];
+      const sameRow = Math.abs(arrows[e.key]) !== 1 || Math.floor(n / 3) === Math.floor(selected / 3);
+      if (n >= 0 && n < 9 && sameRow) selected = n;
+    } else return;
+    e.preventDefault();
+  }
+  function gestureOf(i: number, g: Gesture) {
+    selected = i;
+    view.update((v) => ({ ...v, gesture: g }));
   }
 
   // Effekt live nachrechnen – gleiche Formel und gleiche Uhr wie das Board
@@ -84,6 +156,8 @@
   }
 </script>
 
+<svelte:window onkeydown={keydown} onpointermove={move} onpointerup={up} />
+
 {#if v8}
   <div class="lens">
     <span class="lens-l">Ansicht</span>
@@ -126,12 +200,16 @@
         class="key"
         class:is-sel={selected === i}
         class:is-pressed={$pressedKeys[i]}
-        class:is-drop={dropKey === i}
+        class:is-drop={dropKey === i || (drag?.on && drag.over === i && drag.from !== i)}
+        class:is-drag={drag?.on && drag.from === i}
+        class:is-swap={swapFrom === i}
         class:is-empty={entry.type === "none"}
         class:has-oled={showOled}
         aria-label="Taste {i + 1}: {face.text}"
         aria-pressed={selected === i}
-        onclick={() => { selected = i; tap(i); }}
+        onclick={() => pick(i)}
+        onpointerdown={(e) => down(e, i)}
+        oncontextmenu={(e) => openMenu(e, i)}
       >
         <span class="led" style={glow}></span>
         <span class="cap">
@@ -166,8 +244,37 @@
     <span><span class="badge">2×</span>Doppelt</span>
     {#if layerKey >= 0}<span><Icon name="layer" />Taste {layerKey + 1} halten = Ebene 2</span>{/if}
   {/if}
-  <span><Icon name="upload" />Programm, Datei, Ordner oder Sound aus dem Explorer auf eine Taste ziehen</span>
+  <span><Icon name="swap" />Ziehen = tauschen · mit Alt = kopieren · Rechtsklick = Menü</span>
+  <button class="tip" aria-label="Weitere Hinweise" data-tip="Programm, Datei, Ordner oder Sound aus dem Explorer auf eine Taste ziehen. Tastatur: 1–9 und Pfeile wählen, Strg+C/V kopieren/einfügen, Entf leert, Strg+Z macht rückgängig."><Icon name="info" /></button>
 </div>
+{#if swapFrom !== null}
+  <div class="hint hint-acc"><Icon name="swap" /> Ziel-Taste für den Tausch mit Taste {swapFrom + 1} wählen · Esc bricht ab</div>
+{/if}
+
+{#if menu}
+  {@const k = menu.key}
+  {@const full = ($current.layer ? $current.map.layer : $current.map.keys)?.[k]}
+  <div class="ctx-catch" role="presentation" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+  <div class="ctx-menu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
+    <div class="lbl">Taste {k + 1}{v8 ? ` · Ebene ${$current.layer + 1}` : ""}</div>
+    <button class="dd-item" role="menuitem" onclick={() => run(() => copyKey(k))}><Icon name="copy" />Kopieren<span class="kbd-hint">Strg C</span></button>
+    <button class="dd-item" role="menuitem" disabled={!$keyClip} onclick={() => run(() => pasteKey(k))}><Icon name="paste" />Einfügen<span class="kbd-hint">Strg V</span></button>
+    <button class="dd-item" role="menuitem" onclick={() => run(() => (swapFrom = k))}><Icon name="swap" />Tauschen mit …</button>
+    {#if v8 && full?.type !== "layer"}
+      <hr />
+      {#each GESTURES as [g, name]}
+        <button class="dd-item" class:is-on={$current.gesture === g} role="menuitem" onclick={() => run(() => gestureOf(k, g))}>
+          <Icon name={g === "tap" ? "play" : g === "hold" ? "clock" : "copy"} />{name} {g === "tap" ? "bearbeiten" : (g === "hold" ? full?.hold : full?.double) ? "bearbeiten" : "belegen"}
+        </button>
+      {/each}
+    {/if}
+    {#if displays.has(k) && !$current.profile && !$appState?.oled_live?.[String(k)]}
+      <button class="dd-item" role="menuitem" onclick={() => run(() => oledEditor.set(k))}><Icon name="image" />OLED bearbeiten</button>
+    {/if}
+    <hr />
+    <button class="dd-item is-danger" role="menuitem" onclick={() => run(() => clearKeyAt(k))}><Icon name="trash" />Taste leeren<span class="kbd-hint">Entf</span></button>
+  </div>
+{/if}
 
 <style>
   .oled canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }

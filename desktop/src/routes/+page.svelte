@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { appState, init, keyLayout, lastError, oledEditor, setSlot, setSlotAction } from "$lib/store";
+  import { appState, canUndo, init, keyLayout, lastError, oledEditor, setSlot, setSlotAction, snack, undo } from "$lib/store";
   import { keyAt } from "$lib/hit";
   import { syncOled } from "$lib/oledSync";
   import BoardView from "$lib/components/BoardView.svelte";
@@ -69,6 +69,9 @@
   });
 </script>
 
+<!-- Browser-Menü (Zurück, Drucken, Untersuchen …) gehört nicht in eine App; in Eingabefeldern bleibt es fürs Kopieren -->
+<svelte:window oncontextmenu={(e) => { if (!(e.target as HTMLElement).closest?.("input, textarea")) e.preventDefault(); }} />
+
 <div class="app">
   <nav class="rail" aria-label="Bereiche">
     <div class="logo-mark" title="MacroBoard" aria-label="MacroBoard" role="img">
@@ -86,7 +89,12 @@
     <header class="topbar">
       <h1 class="title">{TITLES[page]}</h1>
       {#if page === "board" && $appState?.config}<ProfileBar part="top" />{/if}
-      <div class="top-right"><StatusPill /></div>
+      <div class="top-right">
+        {#if page === "board"}
+          <button class="btn btn-sm btn-icon btn-ghost" disabled={!$canUndo} onclick={undo} aria-label="Rückgängig" title="Rückgängig (Strg+Z)"><Icon name="undo" /></button>
+        {/if}
+        <StatusPill />
+      </div>
     </header>
     {#if page === "board" && $appState?.config}<ProfileBar part="row" />{/if}
 
@@ -117,6 +125,13 @@
             <p class="hint empty-side">Sobald das Board verbunden ist, kannst du hier Tasten und Beleuchtung einstellen.</p>
           {/if}
         </aside>
+      </div>
+    {/if}
+
+    {#if $snack}
+      <div class="snack" role="status">
+        <span>{$snack}</span>
+        {#if $canUndo}<button onclick={undo}><Icon name="undo" />Rückgängig</button>{/if}
       </div>
     {/if}
 

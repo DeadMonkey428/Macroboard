@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Leds } from "./leds";
 import { entryAt, parseSlot, slotId, withEntry, type Gesture, type Keymap, type Layer } from "./keymap";
 import { describeAction, pushLog, type LogEntry } from "./testLog";
+import { UndoStack, actionDiff, clearKey, keyBundle, putBundle, swapKeys, type Bundle, type Mapped } from "./edits";
 
 /** Eintrag ohne Gesten. layer = Ebene 2, solange gehalten (v8). */
 export type PlainEntry =
@@ -138,8 +139,108 @@ export function editProfile(id: string, change: (p: Profile) => void) {
   return invoke("save_profile", { profile: p }).catch((e) => lastError.set(String(e)));
 }
 
+// --- Rückgängig, ganze Tasten, Kurzmeldung ---
+interface Snap extends Mapped {
+  profile: string | null;
+}
+const undoStack = new UndoStack<Snap>();
+export const canUndo = writable(false);
+/** Kopierte Taste (Strg+C / Menü „Kopieren“) */
+export const keyClip = writable<Bundle | null>(null);
+/** Kurzmeldung unten mit „Rückgängig“ */
+export const snack = writable<string | null>(null);
+let snackTimer: ReturnType<typeof setTimeout> | undefined;
+export function notify(msg: string) {
+  snack.set(msg);
+  clearTimeout(snackTimer);
+  snackTimer = setTimeout(() => snack.set(null), 4000);
+}
+
+/** Belegung der bearbeiteten Ansicht (Standard oder Profil), Ebene 1 und 2 mit allen Aktionen. */
+function snapshot(): Snap | null {
+  const s = get(appState);
+  if (!s?.config) return null;
+  const v = effective(s, get(view));
+  const p = v.profile ? s.profiles.find((x) => x.id === v.profile) : null;
+  return structuredClone(
+    p
+      ? { profile: p.id, map: p.config, actions: p.actions.keys }
+      : { profile: null, map: { keys: s.config.keys, layer: s.config.layer }, actions: s.actions.keys },
+  );
+}
+function remember() {
+  const snap = snapshot();
+  if (!snap) return;
+  undoStack.push(snap);
+  canUndo.set(true);
+}
+function writeMapped(profile: string | null, m: Mapped) {
+  if (profile)
+    return editProfile(profile, (p) => {
+      p.config = m.map;
+      p.actions.keys = m.actions;
+    });
+  const s = get(appState);
+  if (!s) return;
+  const before = s.actions.keys;
+  updateConfig((c) => {
+    c.keys = m.map.keys;
+    if (m.map.layer) c.layer = m.map.layer;
+  });
+  const now = get(appState);
+  if (now) appState.set({ ...now, actions: { keys: m.actions } }); // sofort zeigen, Rust bestätigt gleich
+  for (const [slot, a] of actionDiff(before, m.actions)) setAction(slot, a);
+}
+/** Ganze Belegung der bearbeiteten Ansicht ändern (Ebene = die angezeigte), mit Rückgängig. */
+function editKeys(change: (m: Mapped, layer: Layer) => Mapped) {
+  const snap = snapshot();
+  if (!snap) return;
+  remember();
+  writeMapped(snap.profile, change({ map: snap.map, actions: snap.actions }, effective(get(appState), get(view)).layer));
+}
+
+export function undo() {
+  const snap = undoStack.pop();
+  canUndo.set(undoStack.size > 0);
+  if (!snap) return;
+  if (snap.profile && !get(appState)?.profiles.some((p) => p.id === snap.profile)) return; // Profil inzwischen gelöscht
+  writeMapped(snap.profile, snap);
+}
+export function copyKey(i: number) {
+  const snap = snapshot();
+  if (!snap) return;
+  keyClip.set(keyBundle(snap.map, snap.actions, i, effective(get(appState), get(view)).layer));
+  notify(`Taste ${i + 1} kopiert`);
+}
+export function pasteKey(i: number) {
+  const clip = get(keyClip);
+  if (!clip) return;
+  if (clip.entry.type === "layer" && effective(get(appState), get(view)).layer === 1)
+    return lastError.set("Eine Ebene-2-Taste gibt es nur auf Ebene 1.");
+  editKeys((m, l) => putBundle(m.map, m.actions, i, l, clip));
+  notify(`In Taste ${i + 1} eingefügt`);
+}
+export function swapKey(a: number, b: number) {
+  if (a === b) return;
+  editKeys((m, l) => swapKeys(m.map, m.actions, a, b, l));
+  notify(`Taste ${a + 1} und ${b + 1} getauscht`);
+}
+export function copyKeyTo(from: number, to: number) {
+  const snap = snapshot();
+  if (!snap || from === to) return;
+  const l = effective(get(appState), get(view)).layer;
+  const b = keyBundle(snap.map, snap.actions, from, l);
+  editKeys((m) => putBundle(m.map, m.actions, to, l, b));
+  notify(`Taste ${from + 1} nach ${to + 1} kopiert`);
+}
+export function clearKeyAt(i: number) {
+  editKeys((m, l) => clearKey(m.map, m.actions, i, l));
+  notify(`Taste ${i + 1} geleert`);
+}
+
 /** Eintrag der Taste in der bearbeiteten Ansicht setzen. */
 export function setSlot(i: number, e: PlainEntry) {
+  remember();
   const v = effective(get(appState), get(view));
   if (v.profile) return editProfile(v.profile, (p) => (p.config = withEntry(p.config, i, v.layer, v.gesture, e)));
   updateConfig((c) => Object.assign(c, withEntry(c, i, v.layer, v.gesture, e)));
@@ -147,6 +248,7 @@ export function setSlot(i: number, e: PlainEntry) {
 
 /** Aktion der Taste in der bearbeiteten Ansicht setzen/löschen. */
 export function setSlotAction(i: number, a: Action | null) {
+  remember();
   const v = effective(get(appState), get(view));
   const slot = slotId(i, v.layer, v.gesture);
   if (v.profile)
