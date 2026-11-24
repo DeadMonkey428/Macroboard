@@ -11,7 +11,21 @@ export interface Leds {
   /** fehlt bei Firmware ≤ 0.8 → wie dort gelesen (migrateLeds) */
   press_effect?: PressEffect;
   press_dur?: number;
+  /** Einstellungen je Effekt (Firmware 0.12); fehlt = Standard */
+  fx?: Record<string, Record<string, number>>;
 }
+
+/** Einstellungen je Effekt: Name → [min, max, Standard] – wie FX in firmware/leds.py. */
+export const FX: Record<string, Record<string, [number, number, number]>> = {
+  rainbow: { width: [1, 10, 5] },
+  wave: { width: [1, 10, 5], dir: [0, 3, 0] },
+  plasma: { width: [1, 10, 5] },
+  comet: { tail: [1, 7, 3] },
+  twinkle: { density: [1, 10, 3] },
+  breathe: { low: [0, 9, 0] },
+  dim: { level: [1, 10, 4] },
+};
+export const fxValue = (l: Leds, effect: string, name: string): number => l.fx?.[effect]?.[name] ?? FX[effect][name][2];
 export type PressEffect = "glow" | "fade" | "ring" | "cross" | "flash" | "off";
 
 const WHITE: RGB = [255, 255, 255];
@@ -59,41 +73,53 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
   let px: RGB[];
   if (effect === "rainbow") {
     const shift = Math.trunc(t * speed * 20);
-    px = idx.map((i) => wheel((Math.floor((i * 256) / 9) + shift) & 255));
+    const w = fxValue(leds, "rainbow", "width");
+    px = idx.map((i) => wheel((Math.floor((i * 256 * w) / 45) + shift) & 255));
   } else if (effect === "static") {
     px = colors.map((c) => [c[0], c[1], c[2]]);
   } else if (effect === "breathe") {
-    const f = (1 - Math.cos((2 * Math.PI * t * speed) / 12)) / 2;
+    const lo = fxValue(leds, "breathe", "low") / 10;
+    const f = lo + ((1 - lo) * (1 - Math.cos((2 * Math.PI * t * speed) / 12))) / 2;
     px = colors.map((c) => scale(c, f));
   } else if (effect === "dim") {
-    px = colors.map((c) => scale(c, 0.08));
+    const f = 0.02 * fxValue(leds, "dim", "level");
+    px = colors.map((c) => scale(c, f));
   } else if (effect === "spectrum") {
     const c = wheel(Math.trunc(t * speed * 20) & 255);
     px = idx.map(() => c);
   } else if (effect === "wave") {
     const shift = Math.trunc(t * speed * 20);
-    px = idx.map((i) => wheel((shift - ((i % 3) + Math.floor(i / 3)) * 40) & 255));
+    const step = 8 * fxValue(leds, "wave", "width");
+    const d = fxValue(leds, "wave", "dir");
+    px = idx.map((i) => {
+      const x = i % 3, y = Math.floor(i / 3);
+      const pos = [x + y, x, y, Math.abs(x - 1) + Math.abs(y - 1)][d];
+      return wheel((shift - pos * step) & 255);
+    });
   } else if (effect === "comet") {
     // Faktoren so, dass bei 192 s ganze Runden enden (Effekt-Uhr läuft im Kreis) – wie firmware/leds.py
     const head = pymod(t * speed * 0.75, 8);
     const color = wheel(Math.trunc((t * 28) / 3) & 255);
+    const length = fxValue(leds, "comet", "tail");
     px = idx.map(() => scale(color, 0.08));
     RING.forEach((key, k) => {
       const tail = pymod(head - k, 8);
-      px[key] = scale(color, tail < 3 ? Math.max(0, 1 - tail / 3) : 0);
+      px[key] = scale(color, tail < length ? Math.max(0, 1 - tail / length) : 0);
     });
   } else if (effect === "plasma") {
+    const k = fxValue(leds, "plasma", "width") / 5;
     px = idx.map((i) => {
       const x = i % 3, y = Math.floor(i / 3);
       const v =
-        Math.sin(x * 0.9 + t * speed * PLASMA_A) + Math.sin(y * 0.9 + t * speed * PLASMA_B) + Math.sin((x + y) * 0.7 + t * speed * PLASMA_C);
+        Math.sin(x * 0.9 * k + t * speed * PLASMA_A) + Math.sin(y * 0.9 * k + t * speed * PLASMA_B) + Math.sin((x + y) * 0.7 * k + t * speed * PLASMA_C);
       return wheel(Math.trunc(((v + 3) / 6) * 255) & 255);
     });
   } else if (effect === "twinkle") {
     const pos = t * speed * 3;
     const step = Math.trunc(pos);
     const glow = Math.sin((pos - step) * Math.PI);
-    px = idx.map((i) => (hash(step * 9 + i) % 4 === 0 ? scale(colors[i], glow) : BLACK));
+    const dens = fxValue(leds, "twinkle", "density");
+    px = idx.map((i) => (hash(step * 9 + i) % 10 < dens ? scale(colors[i], glow) : BLACK));
   } else {
     px = idx.map(() => BLACK);
   }

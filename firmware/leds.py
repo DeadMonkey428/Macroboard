@@ -9,6 +9,21 @@ NEVER = 1000.0                    # "seit dem letzten Druck" für nie gedrückte
 PLASMA_A = math.pi * 12 / 96
 PLASMA_B = math.pi * 9 / 96
 PLASMA_C = math.pi * 15 / 96
+# Einstellungen je Effekt: Name -> (min, max, Standard). Der Standard ergibt das Bild von Firmware 0.11.
+FX = {
+    "rainbow": {"width": (1, 10, 5)},
+    "wave": {"width": (1, 10, 5), "dir": (0, 3, 0)},  # dir: diagonal, waagrecht, senkrecht, von der Mitte
+    "plasma": {"width": (1, 10, 5)},
+    "comet": {"tail": (1, 7, 3)},
+    "twinkle": {"density": (1, 10, 3)},
+    "breathe": {"low": (0, 9, 0)},
+    "dim": {"level": (1, 10, 4)},
+}
+
+
+def _p(leds, effect, name):
+    v = (leds.get("fx") or {}).get(effect, {}).get(name)
+    return FX[effect][name][2] if v is None else v
 
 
 def wheel(pos):
@@ -43,40 +58,49 @@ def frame(leds, t, pressed, since=None):
         since = [NEVER] * 9
     if effect == "rainbow":
         shift = int(t * speed * 20)
-        px = [wheel((i * 256 // 9 + shift) & 255) for i in range(9)]
+        w = _p(leds, "rainbow", "width")
+        px = [wheel((i * 256 * w // 45 + shift) & 255) for i in range(9)]
     elif effect == "static":
         px = [tuple(c) for c in colors]
     elif effect == "breathe":
-        f = (1 - math.cos(2 * math.pi * t * speed / 12)) / 2
+        lo = _p(leds, "breathe", "low") / 10
+        f = lo + (1 - lo) * (1 - math.cos(2 * math.pi * t * speed / 12)) / 2
         px = [_scale(c, f) for c in colors]
     elif effect == "dim":  # Tastenfarben schwach – Grund für die Druck-Effekte (früher Reaktiv/Ripple)
-        px = [_scale(c, 0.08) for c in colors]
+        f = 0.02 * _p(leds, "dim", "level")
+        px = [_scale(c, f) for c in colors]
     elif effect == "spectrum":
         px = [wheel(int(t * speed * 20) & 255)] * 9
     elif effect == "wave":
         shift = int(t * speed * 20)
-        px = [wheel((shift - (i % 3 + i // 3) * 40) & 255) for i in range(9)]
+        step = 8 * _p(leds, "wave", "width")
+        d = _p(leds, "wave", "dir")
+        pos = [(x + y, x, y, abs(x - 1) + abs(y - 1))[d] for x, y in ((i % 3, i // 3) for i in range(9))]
+        px = [wheel((shift - pos[i] * step) & 255) for i in range(9)]
     elif effect == "comet":
         # Faktoren so gewählt, dass bei 192 s (Effekt-Uhr läuft im Kreis) ganze Runden enden – kein Sprung
         head = (t * speed * 0.75) % 8
         color = wheel(int(t * 28 / 3) & 255)
+        length = _p(leds, "comet", "tail")
         px = [_scale(color, 0.08)] * 9  # Mitte glimmt schwach
         for k in range(8):
             tail = (head - k) % 8  # Abstand hinter dem Kopf
-            px[RING[k]] = _scale(color, max(0.0, 1 - tail / 3) if tail < 3 else 0.0)
+            px[RING[k]] = _scale(color, max(0.0, 1 - tail / length) if tail < length else 0.0)
     elif effect == "plasma":
         px = []
+        k = _p(leds, "plasma", "width") / 5
         for i in range(9):
             x, y = i % 3, i // 3
             # Frequenzen = Vielfache von π/96 → nach 192 s ganze Perioden, kein Sprung
-            v = (math.sin(x * 0.9 + t * speed * PLASMA_A) + math.sin(y * 0.9 + t * speed * PLASMA_B)
-                 + math.sin((x + y) * 0.7 + t * speed * PLASMA_C))
+            v = (math.sin(x * 0.9 * k + t * speed * PLASMA_A) + math.sin(y * 0.9 * k + t * speed * PLASMA_B)
+                 + math.sin((x + y) * 0.7 * k + t * speed * PLASMA_C))
             px.append(wheel(int((v + 3) / 6 * 255) & 255))
     elif effect == "twinkle":
         pos = t * speed * 3
         step = int(pos)
         glow = math.sin((pos - step) * math.pi)
-        px = [_scale(colors[i], glow) if _hash(step * 9 + i) % 4 == 0 else (0, 0, 0) for i in range(9)]
+        dens = _p(leds, "twinkle", "density")
+        px = [_scale(colors[i], glow) if _hash(step * 9 + i) % 10 < dens else (0, 0, 0) for i in range(9)]
     else:
         px = [(0, 0, 0)] * 9
     return press(leds, px, t, pressed, since)

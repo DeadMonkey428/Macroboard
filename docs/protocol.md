@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v8
+# MacroBoard Protokoll v9
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":8,"fw":"circuitpython-0.11","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":9,"fw":"circuitpython-0.12","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -126,3 +126,22 @@ Regeln:
 - **Live-OLED:** `{"cmd":"show_icon","key":1,"data":"<Base64, 360 Bytes>"}` → `{"ok":true}`. Das Display zeigt das Bild, gespeichert wird nichts (schnell, schont den Flash).
   - `"data": null` zeigt wieder das gespeicherte Icon.
   - Trennt die App (DTR weg), zeigen alle Live-Displays wieder ihr gespeichertes Icon.
+
+## Einstellungen je Lichteffekt (v9, Firmware 0.12)
+
+`leds.fx` ist ein Objekt `{Effekt: {Einstellung: Ganzzahl}}`. Fehlende Werte gelten als Standard, Unbekanntes fällt weg.
+Ein Wert außerhalb des Bereichs lehnt die Config ab.
+
+| Effekt | Einstellung | Bereich | Standard | Wirkung |
+|---|---|---|---|---|
+| `rainbow` | `width` | 1–10 | 5 | Farbspreizung über das Board |
+| `wave` | `width` | 1–10 | 5 | Wellenlänge |
+| `wave` | `dir` | 0–3 | 0 | diagonal, waagrecht, senkrecht, von der Mitte |
+| `plasma` | `width` | 1–10 | 5 | Größe der Muster |
+| `comet` | `tail` | 1–7 | 3 | Schweiflänge in Tasten |
+| `twinkle` | `density` | 1–10 | 3 | Anteil leuchtender Tasten in Zehnteln |
+| `breathe` | `low` | 0–9 | 0 | Untergrenze in Zehnteln |
+| `dim` | `level` | 1–10 | 4 | Stärke in 2-%-Schritten |
+
+Die Standards ergeben das Bild von Firmware 0.11. Ausnahme ist `twinkle`: Dort sind andere Tasten an, im Mittel aber
+ähnlich viele. Schickt eine App `leds` ohne `fx`, bleiben die gespeicherten Einstellungen erhalten.

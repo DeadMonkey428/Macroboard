@@ -1,11 +1,13 @@
-# MacroBoard Protokoll v8 – reine Logik ohne Hardware.
+# MacroBoard Protokoll v9 – reine Logik ohne Hardware.
 # Läuft in CircuitPython 9 und CPython: keine typing/dataclasses/copy, json ohne Keyword-Argumente.
 import json
+
+from leds import FX
 
 KEY_COUNT = 9
 MAX_LINE = 4096
 NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
-HELLO = {"ok": True, "device": "macroboard", "proto": 8, "fw": "circuitpython-0.11", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 9, "fw": "circuitpython-0.12", "keys": 9}
 
 
 class Mode:
@@ -35,7 +37,7 @@ def default_config():
             for c in (402, 0, 233, 234, 226, 181, 182, 205, 0)]
     leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
             "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
-            "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4}
+            "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4, "fx": {}}
     return {"keys": keys, "layer": [{"type": "none"} for _ in range(KEY_COUNT)], "leds": leds}
 
 
@@ -140,7 +142,30 @@ def validate_leds(obj):
             "colors": [_color(c, "leds.colors") for c in colors],
             "press_color": None if pc is None else _color(pc, "leds.press_color"),
             "press_effect": _press_effect(obj.get("press_effect")),
-            "press_dur": _int(obj.get("press_dur"), 1, 10, "leds.press_dur")}
+            "press_dur": _int(obj.get("press_dur"), 1, 10, "leds.press_dur"),
+            "fx": _fx(obj.get("fx"))}
+
+
+def _fx(raw):
+    """Einstellungen je Effekt (leds.FX); Unbekanntes fällt weg, Fehlendes gilt als Standard."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("leds.fx muss ein Objekt sein")
+    out = {}
+    for effect, params in FX.items():
+        if effect not in raw:
+            continue
+        given = raw[effect]
+        if not isinstance(given, dict):
+            raise ValueError("leds.fx.%s muss ein Objekt sein" % effect)
+        vals = {}
+        for name, (lo, hi, _d) in params.items():
+            if name in given:
+                vals[name] = _int(given[name], lo, hi, "leds.fx.%s.%s" % (effect, name))
+        if vals:
+            out[effect] = vals
+    return out
 
 
 def _press_effect(pe):
@@ -154,6 +179,8 @@ def merge_config(current, incoming):
         raise ValueError("config muss ein Objekt sein")
     keys = validate_keys(incoming["keys"]) if "keys" in incoming else current["keys"]
     leds = validate_leds(incoming["leds"]) if "leds" in incoming else current["leds"]
+    if "leds" in incoming and isinstance(incoming["leds"], dict) and "fx" not in incoming["leds"]:
+        leds["fx"] = current["leds"].get("fx", {})  # App ohne Effekt-Einstellungen: nichts verlieren
     if "layer" in incoming:
         layer = validate_layer(incoming["layer"])
     else:  # Config von Firmware ≤ 0.10 bzw. alte App: Ebene 2 bleibt bzw. ist leer

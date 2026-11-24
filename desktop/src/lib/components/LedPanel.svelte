@@ -1,7 +1,7 @@
 <script lang="ts">
   // Reiter „Licht“: Effekt fürs ganze Board · Farbe der gewählten Taste · Effekt beim Drücken.
   import { appState, updateConfig } from "$lib/store";
-  import { migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
+  import { FX, fxValue, migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
 
   let { index, onselect }: { index: number; onselect: (i: number) => void } = $props();
 
@@ -35,6 +35,23 @@
   const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
   const setColor = (h: string) => updateConfig((c) => (c.leds.colors[index] = rgb(h)));
   const pct = (v: number, max: number) => Math.round((v / max) * 100);
+
+  // Einstellungen je Effekt (Firmware 0.12): Name, Anzeige des Werts
+  const PARAM: Record<string, [string, (v: number) => string]> = {
+    width: ["Breite", (v) => String(v)],
+    tail: ["Schweif", (v) => String(v)],
+    density: ["Dichte", (v) => `${v * 10} %`],
+    low: ["Untergrenze", (v) => `${v * 10} %`],
+    level: ["Stärke", (v) => `${v * 2} %`],
+  };
+  const DIRS = ["Diagonal", "Waagrecht", "Senkrecht", "Von der Mitte"];
+  const fxOk = $derived(($appState?.proto ?? 0) >= 9);
+  const params = $derived(leds ? Object.entries(FX[leds.effect] ?? {}) : []);
+  function setFx(name: string, v: number) {
+    if (!leds) return;
+    const e = leds.effect;
+    setLeds({ fx: { ...leds.fx, [e]: { ...leds.fx?.[e], [name]: v } } });
+  }
 </script>
 
 {#if leds}
@@ -53,6 +70,24 @@
       <div class="slider"><label for="sp">Tempo</label>
         <input id="sp" type="range" min="1" max="10" value={leds.speed} disabled={!effect?.[2]} oninput={(e) => updateConfig((c) => (c.leds.speed = +e.currentTarget.value))} />
         <output>{leds.speed}</output></div>
+      {#if params.length && fxOk}
+        {#each params as [name, [lo, hi]]}
+          {#if name === "dir"}
+            <div class="seg seg-full" role="group" aria-label="Richtung">
+              {#each DIRS as label, d}
+                <button class:is-on={fxValue(leds, leds.effect, "dir") === d} aria-pressed={fxValue(leds, leds.effect, "dir") === d}
+                  style="padding:0 6px" onclick={() => setFx("dir", d)}>{label}</button>
+              {/each}
+            </div>
+          {:else}
+            <div class="slider"><label for="fx-{name}">{PARAM[name]?.[0] ?? name}</label>
+              <input id="fx-{name}" type="range" min={lo} max={hi} value={fxValue(leds, leds.effect, name)} oninput={(e) => setFx(name, +e.currentTarget.value)} />
+              <output>{PARAM[name]?.[1](fxValue(leds, leds.effect, name)) ?? fxValue(leds, leds.effect, name)}</output></div>
+          {/if}
+        {/each}
+      {:else if params.length}
+        <p class="hint">Einstellungen je Effekt brauchen Firmware 0.12 – unter Optionen aktualisieren.</p>
+      {/if}
       <p class="hint">Klick auf eine Taste der Vorschau zeigt den Effekt beim Drücken.</p>
     </div>
 

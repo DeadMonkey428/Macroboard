@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from leds import FX  # noqa: E402
 from protocol import (
     default_config, validate_keys, validate_leds, merge_config, pack, unpack,
 )
@@ -46,7 +47,7 @@ def test_default_values():
     assert c["keys"][1] == {"type": "none"} and c["keys"][8] == {"type": "none"}
     assert c["leds"] == {"effect": "rainbow", "brightness": 77, "speed": 5,
                          "colors": [[255, 255, 255]] * 9, "press_color": [255, 255, 255],
-                         "press_effect": "glow", "press_dur": 4}
+                         "press_effect": "glow", "press_dur": 4, "fx": {}}
 
 
 def test_combo_rules():
@@ -109,6 +110,23 @@ def test_leds_rules():
         assert validate_leds(leds_with(effect=eff))["effect"] == eff
     for pe in ("glow", "fade", "ring", "cross", "flash", "off"):
         assert validate_leds(leds_with(press_effect=pe))["press_effect"] == pe
+
+
+def test_fx_rules():
+    ok = validate_leds(leds_with(fx={"wave": {"width": 9, "dir": 3}, "dim": {"level": 1}}))
+    assert ok["fx"] == {"wave": {"width": 9, "dir": 3}, "dim": {"level": 1}}
+    # Unbekanntes fällt weg (neuere App), fehlende Werte gelten als Standard
+    assert validate_leds(leds_with(fx={"wave": {"x": 1}, "blink": {"a": 1}}))["fx"] == {}
+    assert validate_leds(leds_with())["fx"] == {}
+    for bad in ({"wave": {"dir": 4}}, {"comet": {"tail": 0}}, {"dim": {"level": True}}, {"wave": 3}, []):
+        raises(validate_leds, leds_with(fx=bad))
+
+
+def test_fx_kept_when_old_app_sends_leds_without_fx():
+    cur = merge_config(default_config(), {"leds": leds_with(fx={"comet": {"tail": 6}})})
+    old = default_config()["leds"]
+    del old["fx"]
+    assert merge_config(cur, {"leds": old})["leds"]["fx"] == {"comet": {"tail": 6}}
 
 
 def old_leds(effect, pc):
@@ -193,7 +211,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (8, "circuitpython-0.11")
+    assert (HELLO["proto"], HELLO["fw"]) == (9, "circuitpython-0.12")
 
 
 def test_test_mode_switches_and_is_reported_in_hello():
@@ -328,7 +346,7 @@ def icon_cmd(icons, msg):
 def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
-    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (8, [0, 8], [0, 1, 8], True)
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (9, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
     assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 
@@ -502,6 +520,7 @@ def test_worst_case_config_fits_storage():
     cfg = default_config()
     cfg["keys"] = [full] * 9
     cfg["layer"] = [full] * 9
+    cfg["leds"]["fx"] = {e: {p: hi for p, (_lo, hi, _d) in ps.items()} for e, ps in FX.items()}
     m = merge_config(default_config(), cfg)
     assert len(pack(m)) <= NVM_BYTES
     assert unpack(pack(m)) == m

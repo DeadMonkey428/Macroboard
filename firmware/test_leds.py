@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from leds import frame, wheel
+from leds import FX, frame, wheel
 
 COLORS = [[i * 20, 255 - i * 20, i] for i in range(9)]
 UP = [False] * 9
@@ -184,6 +184,52 @@ def test_effects_repeat_exactly_after_192s():
                 b = frame(cfg(eff, speed=speed), t + 192, UP)
                 diff = max(abs(x - y) for pa, pb in zip(a, b) for x, y in zip(pa, pb))
                 assert diff <= 3, (eff, speed, t, diff)  # ±1 Farbton durch Gleitkomma-Rundung
+
+
+def fx(effect, **params):
+    c = cfg(effect)
+    c["fx"] = {effect: params}
+    return c
+
+
+def test_fx_defaults_match_no_fx():
+    for eff, params in FX.items():
+        defaults = {p: d for p, (_lo, _hi, d) in params.items()}
+        for t in (0.0, 0.37, 2.4, 100.25):
+            assert frame(fx(eff, **defaults), t, UP) == frame(cfg(eff), t, UP), eff
+
+
+def test_rainbow_and_plasma_width_change_spread():
+    for eff in ("rainbow", "plasma"):
+        assert frame(fx(eff, width=1), 1.0, UP) != frame(fx(eff, width=10), 1.0, UP), eff
+
+
+def test_wave_direction():
+    col = lambda px, x: [px[x], px[x + 3], px[x + 6]]  # noqa: E731
+    h = frame(fx("wave", dir=1), 1.0, UP)  # waagrecht: Farbe wandert über x, Spalten einfarbig
+    assert all(len(set(col(h, x))) == 1 for x in range(3)) and h[0] != h[1]
+    v = frame(fx("wave", dir=2), 1.0, UP)  # senkrecht: Zeilen einfarbig
+    assert all(len(set(v[y * 3:y * 3 + 3])) == 1 for y in range(3)) and v[0] != v[3]
+    c = frame(fx("wave", dir=3), 1.0, UP)  # von der Mitte: alle Ecken gleich, Mitte anders
+    assert c[0] == c[2] == c[6] == c[8] and c[4] != c[0]
+
+
+def test_comet_tail_length():
+    lit = lambda px: sum(1 for p in px if max(p) > 30)  # noqa: E731
+    assert lit(frame(fx("comet", tail=1), 0.0, UP)) == 1
+    assert lit(frame(fx("comet", tail=6), 0.0, UP)) > 3
+
+
+def test_twinkle_density():
+    on = lambda d: sum(  # noqa: E731
+        sum(1 for p in frame(fx("twinkle", density=d), s / 15 + 0.03, UP) if max(p) > 0) for s in range(40))
+    assert on(10) == 9 * 40
+    assert on(1) < on(5) < on(10)
+
+
+def test_breathe_low_and_dim_level():
+    assert frame(fx("breathe", low=5), 0.0, UP) == [(int(c[0] * 0.5), int(c[1] * 0.5), int(c[2] * 0.5)) for c in COLORS]
+    assert frame(fx("dim", level=10), 1.0, UP) == [(int(c[0] * 0.2), int(c[1] * 0.2), int(c[2] * 0.2)) for c in COLORS]
 
 
 def test_since_is_optional():
