@@ -48,8 +48,8 @@
     menu = { x: Math.min(e.clientX, innerWidth - 240), y: Math.min(e.clientY, innerHeight - 340), key: i };
   }
   function run(f: () => void) {
+    f(); // zuerst: {@const k = menu.key} wird erst beim Lesen ausgewertet – nach menu = null wäre es weg
     menu = null;
-    f();
   }
   function pick(i: number) {
     if (dragged) return;
