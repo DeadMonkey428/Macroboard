@@ -137,6 +137,40 @@ pub struct PortInfo {
 }
 
 /// Nur USB-Ports (Bluetooth-COM-Ports blockieren beim Öffnen); CircuitPython-Boards zuerst.
+/// Beschreibung eines seriellen Ports für den Einrichtungs-Assistenten; true = sieht nach einem Pico/CircuitPython aus.
+pub fn port_label(vid: Option<u16>, product: Option<&str>, manufacturer: Option<&str>, bluetooth: bool) -> (String, bool) {
+    if bluetooth {
+        return ("Bluetooth – kein MacroBoard".into(), false);
+    }
+    let Some(vid) = vid else { return ("Serielles Gerät".into(), false) };
+    let pico = vid == 0x2E8A || vid == 0x239A; // Raspberry Pi, Adafruit (CircuitPython)
+    let name = [manufacturer, product].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    (if name.is_empty() { "USB-Gerät".into() } else { format!("USB · {name}") }, pico)
+}
+
+#[derive(serde::Serialize)]
+pub struct PortRow {
+    pub name: String,
+    pub desc: String,
+    pub pico: bool,
+}
+
+/// Alle seriellen Ports mit Beschreibung (Einrichtungs-Assistent).
+pub fn list_ports() -> Vec<PortRow> {
+    serialport::available_ports()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            let (desc, pico) = match &p.port_type {
+                serialport::SerialPortType::UsbPort(u) => port_label(Some(u.vid), u.product.as_deref(), u.manufacturer.as_deref(), false),
+                serialport::SerialPortType::BluetoothPort => port_label(None, None, None, true),
+                _ => port_label(None, None, None, false),
+            };
+            PortRow { name: p.port_name, desc, pico }
+        })
+        .collect()
+}
+
 pub fn candidates(ports: &[PortInfo], full: bool) -> Vec<String> {
     let mut usb: Vec<&PortInfo> = ports
         .iter()
@@ -292,6 +326,15 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn port_beschreibung_fuer_den_assistenten() {
+        assert_eq!(port_label(Some(0x2E8A), Some("Pico"), Some("Raspberry Pi"), false), ("USB · Raspberry Pi Pico".into(), true));
+        assert_eq!(port_label(Some(0x239A), None, None, false), ("USB-Gerät".into(), true));
+        assert_eq!(port_label(Some(0x1A86), Some("USB-SERIAL CH340"), None, false), ("USB · USB-SERIAL CH340".into(), false));
+        assert_eq!(port_label(None, None, None, true), ("Bluetooth – kein MacroBoard".into(), false));
+        assert_eq!(port_label(None, None, None, false), ("Serielles Gerät".into(), false));
+    }
 
     /// Jede Schreib-Aktion gibt den nächsten Stapel Antwortzeilen frei; sind alle
     /// Zeilen gelesen und keine Stapel mehr übrig, meldet `read_line` einen Fehler.

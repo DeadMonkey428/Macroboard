@@ -16,6 +16,7 @@
   import TestMode from "$lib/components/TestMode.svelte";
   import Soundboard from "$lib/components/Soundboard.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import Setup from "$lib/components/Setup.svelte";
 
   let selected = $state(0);
   let page: "board" | "settings" | "sounds" = $state("board");
@@ -24,6 +25,14 @@
   const AUDIO = /\.(mp3|wav|ogg|flac)$/i;
   const TITLES = { board: "Board", sounds: "Sounds", settings: "Optionen" };
   const connected = $derived($appState?.connection === "connected");
+  // Einrichtungs-Assistent: erst nach ein paar Sekunden ohne Board (beim Start findet die App es meist sofort)
+  let setupSkipped = $state(false);
+  let searchingLong = $state(false);
+  $effect(() => {
+    if ($appState?.connection !== "searching") return void (searchingLong = false);
+    const t = setTimeout(() => (searchingLong = true), 2500);
+    return () => clearTimeout(t);
+  });
 
   onMount(() => {
     init();
@@ -115,6 +124,9 @@
       <div class="main">
         <div class="stage" class:is-offline={!connected} class:is-asleep={connected && $appState?.asleep}>
           <BoardView bind:selected bind:keyEls {dropKey} />
+          {#if searchingLong && !setupSkipped}
+            <Setup onfirmware={() => (page = "settings")} onskip={() => (setupSkipped = true)} />
+          {/if}
           {#if connected && $appState?.asleep}
             <div class="sleep-note" role="status"><Icon name="moon" />Board schläft – PC gesperrt oder unbenutzt. LEDs und Displays sind aus.</div>
           {/if}
