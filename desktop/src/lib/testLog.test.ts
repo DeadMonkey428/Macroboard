@@ -43,3 +43,15 @@ describe("Test-Modus: was wäre passiert?", () => {
     expect([log[0], log[19]]).toEqual([24, 5]);
   });
 });
+
+describe("Test-Modus: neue Arten", () => {
+  const a = (kind: "text" | "web" | "system", target: string) => ({ kind, target, args: "", label: "" });
+  it("beschreibt Text, Webseite und System", () => {
+    expect(describeAction({ type: "host" }, a("text", "Hallo"))).toBe("Text „Hallo“ tippen");
+    expect(describeAction({ type: "host" }, a("web", "https://github.com"))).toBe("github.com öffnen");
+    expect(describeAction({ type: "host" }, a("system", "lock"))).toBe("Sperren");
+    expect(isAppEntry({ type: "host" }, a("text", "x"))).toBe(false);
+    expect(isAppEntry({ type: "host" }, a("web", "x"))).toBe(false);
+    expect(isAppEntry({ type: "host" }, a("system", "lock"))).toBe(false);
+  });
+});

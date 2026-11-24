@@ -19,7 +19,7 @@
     if (e.type === "combo") return "Kombination";
     if (e.type === "consumer") return e.code === 402 ? "Programm" : "Medien";
     if (e.type === "layer") return "Ebene 2";
-    if (e.type === "host") return a?.kind === "sound" ? "Sound" : a?.kind === "mic" ? "Medien" : a?.kind === "macro" ? "Makro" : "Programm";
+    if (e.type === "host") return ({ sound: "Sound", mic: "Medien", macro: "Makro", text: "Text", web: "Webseite", system: "System" } as Record<string, string>)[a?.kind ?? ""] ?? "Programm";
     return "Antippen zum Belegen";
   }
 </script>

@@ -44,7 +44,7 @@ export interface Sound {
 
 export interface Action {
   /** open = Programm/Datei/URL öffnen, sound = Sound aus der Bibliothek abspielen (target = Sound-ID), macro = Schritte */
-  kind: "open" | "sound" | "mic" | "macro";
+  kind: "open" | "sound" | "mic" | "macro" | "text" | "web" | "system";
   target: string;
   args: string;
   label: string;

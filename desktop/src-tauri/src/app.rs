@@ -856,6 +856,11 @@ impl Shared {
             }
             "sound" => self.toggle_sound(&action.target).map(drop).map_err(|e| format!("{}: {e}", label("Sound"))),
             "macro" => self.run_macro(&action.steps).map_err(|e| format!("{}: {e}", label("Makro"))),
+            "text" => {
+                let enter = if action.args == "enter" { "\n" } else { "" };
+                macros::type_text(&format!("{}{enter}", action.target)).map_err(|e| format!("{}: {e}", label("Text")))
+            }
+            "system" => actions::plan_system(&action.target).and_then(actions::run_system).map_err(|e| format!("{}: {e}", label("System"))),
             _ => actions::plan_launch(action).and_then(|l| actions::run(&l)).map_err(|e| format!("{}: {e}", label(&action.target))),
         };
         if let Err(e) = r {

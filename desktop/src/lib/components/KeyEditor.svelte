@@ -4,7 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { appState, current, keyLayout, lastError, oledEditor, setSlot, setSlotAction, view, type Action, type LiveWidget, type PlainEntry, type Step } from "$lib/store";
   import { CONSUMER, HID_NAMES, comboLabel, fits } from "$lib/keys";
-  import { keyGlyph } from "$lib/labels";
+  import { SYSTEM, keyGlyph } from "$lib/labels";
   import { Recorder } from "$lib/recorder";
   import { APPS, activeApp, isAppEntry, isMacroKey, isMicKey, isSoundKey, type App } from "$lib/apps";
   import SoundLibrary from "./SoundLibrary.svelte";
@@ -116,10 +116,27 @@
     cancelRecording();
     soundTab = false;
     macroTab = false;
-    // Sound-/Mikro-/Makro-Aktion gehört nicht zu einer anderen Art – sonst käme sie mit „host“ zurück
-    if (action?.kind === "sound" || action?.kind === "mic" || action?.kind === "macro") setAction(index, null);
+    // nur „Programm öffnen“ gehört zum Reiter Programme – jede andere Host-Aktion käme sonst mit „host“ zurück
+    if (action && action.kind !== "open") setAction(index, null);
     setEntry(e);
   }
+  /** Text / Webseite / System: Aktion sofort anlegen, Inhalt im Editor darunter. */
+  type HostKind = "text" | "web" | "system";
+  const kind = $derived(entry.type === "host" ? action?.kind : undefined);
+  function pickKind(k: HostKind) {
+    cancelRecording();
+    soundTab = false;
+    macroTab = false;
+    if (kind === k) return;
+    if (entry.type !== "host") setEntry({ type: "host" });
+    setAction(index, { kind: k, target: "", args: k === "web" ? "tab" : "", label: "" });
+  }
+  function saveAs(k: HostKind, change: Partial<Action> = {}) {
+    if (entry.type !== "host") setEntry({ type: "host" });
+    setAction(index, { kind: k, target: k === "text" ? target : target.trim(), args, label: label.trim(), ...change });
+  }
+  const WEB_MODES = [["tab", "Tab im Browser"], ["window", "Neues Fenster"], ["app", "App-Fenster"]];
+
   function setMacro(steps: Step[], label: string) {
     if (entry.type !== "host") setEntry({ type: "host" });
     setAction(index, { kind: "macro", target: "", args: "", label, steps });
@@ -168,6 +185,9 @@
     { label: "Medien", icon: "vol", on: other && ((entry.type === "consumer" && !isAppEntry(entry)) || isMicKey(entry, action)), show: true,
       pick: () => choose({ type: "consumer", code: 205 }) },
     { label: "Programme", icon: "rocket", on: other && isAppEntry(entry, action), show: true, pick: () => choose({ type: "host" }) },
+    { label: "Text", icon: "text", on: other && kind === "text", show: true, pick: () => pickKind("text") },
+    { label: "Webseite", icon: "globe", on: other && kind === "web", show: true, pick: () => pickKind("web") },
+    { label: "System", icon: "power", on: other && kind === "system", show: true, pick: () => pickKind("system") },
     { label: "Sounds", icon: "music", on: !recording && sound, show: true,
       pick: () => { cancelRecording(); macroTab = false; soundTab = true; } },
     { label: "Makro", icon: "macro", on: !recording && macro, show: v8,
@@ -240,6 +260,41 @@
   {:else if sound}
     <SoundLibrary selected={isSoundKey(entry, action) ? action?.target : undefined} onopen={onopensounds}
       onpick={(s) => { setEntry({ type: "host" }); setAction(index, { kind: "sound", target: s.id, args: "", label: s.name }); soundTab = false; }} />
+  {:else if kind === "text"}
+    <div class="card">
+      <div class="sec-h">Text tippen
+        <button class="tip" aria-label="Hilfe zu Text" data-tip="Wird an der Cursor-Position getippt – jedes Tastaturlayout, auch Umlaute und Emoji. Zeilenumbruch = Enter."><Icon name="info" /></button>
+      </div>
+      <textarea class="input" aria-label="Text" placeholder="Viele Grüße …" bind:value={target} onchange={() => saveAs("text")}></textarea>
+      <div class="row wrap" style="gap:16px">
+        <label class="check"><input type="checkbox" checked={args === "enter"} onchange={(e) => saveAs("text", { args: e.currentTarget.checked ? "enter" : "" })} />Danach Enter</label>
+        <input class="input" aria-label="Anzeigename" placeholder="Anzeigename (optional)" bind:value={label} onchange={() => saveAs("text")} />
+      </div>
+    </div>
+  {:else if kind === "web"}
+    <div class="card">
+      <div class="row">
+        <label class="sr" for="wurl">Webadresse</label>
+        <input id="wurl" class="input" placeholder="https://…" bind:value={target} onchange={() => saveAs("web")} />
+      </div>
+      <div class="row wrap">
+        <span class="ctx-sub">Öffnen als</span>
+        <div class="seg" role="group" aria-label="Öffnen als">
+          {#each WEB_MODES as [m, name]}
+            <button class:is-on={(args || "tab") === m} aria-pressed={(args || "tab") === m} onclick={() => saveAs("web", { args: m })}>{name}</button>
+          {/each}
+        </div>
+        <button class="tip" aria-label="Hilfe zu Webseite" data-tip="Tab: im Standardbrowser. Neues Fenster und App-Fenster (ohne Leisten) öffnen Microsoft Edge."><Icon name="info" /></button>
+      </div>
+      <input class="input" style="flex:none" aria-label="Anzeigename" placeholder="Anzeigename (optional)" bind:value={label} onchange={() => saveAs("web")} />
+    </div>
+  {:else if kind === "system"}
+    <div class="grid-4">
+      {#each SYSTEM as [id, name, glyph]}
+        <button class="tile" class:is-on={action?.target === id} aria-pressed={action?.target === id} onclick={() => saveAs("system", { target: id, label: "" })}><Icon name={glyph} />{name}</button>
+      {/each}
+    </div>
+    {#if !action?.target}<div class="info"><Icon name="info" />Wähle, was die Taste am PC tun soll.</div>{/if}
   {:else if isAppEntry(entry, action)}
     <div class="card">
       <div class="grid-4">

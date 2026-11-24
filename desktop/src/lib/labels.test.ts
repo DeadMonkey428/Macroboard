@@ -50,3 +50,18 @@ describe("keyGlyph", () => {
     expect(keyGlyph({ type: "host" })).toBe("rocket");
   });
 });
+
+describe("Text, Webseite, System", () => {
+  const a = (kind: "text" | "web" | "system", target: string, label = "", args = "") => ({ kind, target, args, label });
+  it("zeigt Name, Icon und Glyph", () => {
+    expect(keyFace({ type: "host" }, a("text", "Viele Grüße und einen schönen Tag"))).toEqual({ icon: "💬", text: "Viele Grüße …" });
+    expect(keyFace({ type: "host" }, a("text", "Hi", "Gruß")).text).toBe("Gruß");
+    expect(keyFace({ type: "host" }, a("web", "https://www.github.com/x"))).toEqual({ icon: "🌐", text: "github.com" });
+    expect(keyFace({ type: "host" }, a("web", "github.com")).text).toBe("github.com");
+    expect(keyFace({ type: "host" }, a("system", "lock"))).toEqual({ icon: "🔒", text: "Sperren" });
+    expect(keyGlyph({ type: "host" }, a("text", "x"))).toBe("text");
+    expect(keyGlyph({ type: "host" }, a("web", "x"))).toBe("globe");
+    expect(keyGlyph({ type: "host" }, a("system", "sleep"))).toBe("moon");
+    expect(keyGlyph({ type: "host" }, a("system", "taskmgr"))).toBe("window");
+  });
+});

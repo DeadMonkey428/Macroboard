@@ -22,6 +22,9 @@ export function describeAction(entry: PlainEntry, action?: Action, layout?: Map<
       if (action?.kind === "macro") return `Makro „${text}“ abspielen`;
       if (action?.kind === "sound") return `Sound „${text}“ abspielen`;
       if (action?.kind === "mic") return "Mikro stumm/an umschalten";
+      if (action?.kind === "text") return `Text „${text}“ tippen`;
+      if (action?.kind === "web") return `${text} öffnen`;
+      if (action?.kind === "system") return text;
       return action?.target ? `${text} öffnen` : "kein Programm gewählt";
     default:
       return "nicht belegt";

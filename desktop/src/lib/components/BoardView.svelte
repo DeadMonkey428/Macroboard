@@ -51,7 +51,7 @@
   });
 
   // Echte Programm-Icons für Applikationen-Tasten
-  const targets = $derived(JSON.stringify(Array.from({ length: 9 }, (_, i) => $current.action(i)?.target ?? "")));
+  const targets = $derived(JSON.stringify(Array.from({ length: 9 }, (_, i) => ($current.action(i)?.kind === "open" ? $current.action(i)?.target : "") ?? "")));
   // OLED-Vorschau zeigt, was die Displays zeigen: die Standard-Belegung beim Tippen
   const plainView = $derived(!$current.profile && $current.layer === 0 && $current.gesture === "tap");
   $effect(() => {

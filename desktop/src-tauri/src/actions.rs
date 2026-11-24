@@ -103,6 +103,16 @@ pub fn plan_launch(a: &Action) -> Result<Launch, String> {
     if target.is_empty() {
         return Err("Kein Ziel angegeben.".into());
     }
+    if a.kind == "web" {
+        let url = if target.contains("://") { target.to_string() } else { format!("https://{target}") };
+        let quoted = format!("\"{}\"", url.replace('"', "%22"));
+        // ponytail: Fenster/App-Fenster nur mit Edge (auf jedem Windows 11); Standardbrowser kann das nicht einheitlich
+        return Ok(match a.args.as_str() {
+            "window" => Launch { target: "msedge.exe".into(), args: format!("--new-window {quoted}"), dir: None },
+            "app" => Launch { target: "msedge.exe".into(), args: format!("--app={quoted}"), dir: None },
+            _ => Launch { target: url, args: String::new(), dir: None },
+        });
+    }
     // Nur echte Pfade (C:\… oder \\server\…) bekommen ein Arbeitsverzeichnis; URLs, ms-settings:, calc.exe nicht
     let is_path = target.starts_with(r"\\") || target.as_bytes().get(1..3) == Some(br":\".as_slice());
     let dir = if is_path && !target.contains("://") {
@@ -147,6 +157,52 @@ pub fn run(l: &Launch) -> Result<(), String> {
         c.current_dir(d);
     }
     c.spawn().map(drop).map_err(|e| format!("Programm konnte nicht gestartet werden: {t} ({e})"))
+}
+
+/// System-Taste (kind "system"): was eine ID am PC auslöst.
+#[derive(Debug, PartialEq)]
+pub enum SystemAction {
+    Launch(Launch),
+    Lock,
+    Sleep,
+    ScreenOff,
+}
+
+pub fn plan_system(id: &str) -> Result<SystemAction, String> {
+    let open = |t: &str| SystemAction::Launch(Launch { target: t.into(), args: String::new(), dir: None });
+    Ok(match id {
+        "lock" => SystemAction::Lock,
+        "sleep" => SystemAction::Sleep,
+        "screenoff" => SystemAction::ScreenOff,
+        "taskmgr" => open("taskmgr.exe"),
+        "desktop" => open("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}"), // „Desktop anzeigen“ wie Win+D
+        _ => return Err(format!("Unbekannte System-Aktion: {id}")),
+    })
+}
+
+#[cfg(windows)]
+pub fn run_system(a: SystemAction) -> Result<(), String> {
+    use windows_sys::Win32::System::Power::SetSuspendState;
+    use windows_sys::Win32::System::Shutdown::LockWorkStation;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
+    // SAFETY: einfache Win32-Aufrufe ohne Zeiger
+    let ok = unsafe {
+        match a {
+            SystemAction::Launch(l) => return run(&l),
+            SystemAction::Lock => LockWorkStation() != 0,
+            SystemAction::Sleep => SetSuspendState(false, false, false),
+            SystemAction::ScreenOff => PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2) != 0,
+        }
+    };
+    if ok { Ok(()) } else { Err(format!("Windows hat abgelehnt ({})", io::Error::last_os_error())) }
+}
+
+#[cfg(not(windows))]
+pub fn run_system(a: SystemAction) -> Result<(), String> {
+    match a {
+        SystemAction::Launch(l) => run(&l),
+        _ => Err("Nur unter Windows".into()),
+    }
 }
 
 #[cfg(test)]
@@ -230,5 +286,28 @@ mod tests {
     fn plan_empty_target_err() {
         assert!(plan_launch(&act("", "")).is_err());
         assert!(plan_launch(&act("   ", "")).is_err());
+    }
+
+    fn web(url: &str, mode: &str) -> Action {
+        Action { kind: "web".into(), target: url.into(), args: mode.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn webseite_im_tab_neuen_fenster_oder_app_fenster() {
+        assert_eq!(plan_launch(&web("https://github.com", "tab")).unwrap(), launch("https://github.com", "", None));
+        assert_eq!(plan_launch(&web(" github.com ", "")).unwrap(), launch("https://github.com", "", None));
+        assert_eq!(plan_launch(&web("github.com/a b", "window")).unwrap(), launch("msedge.exe", "--new-window \"https://github.com/a b\"", None));
+        assert_eq!(plan_launch(&web("http://localhost:3000/?q=\"x\"", "app")).unwrap(), launch("msedge.exe", "--app=\"http://localhost:3000/?q=%22x%22\"", None));
+        assert!(plan_launch(&web("  ", "tab")).is_err());
+    }
+
+    #[test]
+    fn system_aktionen() {
+        assert_eq!(plan_system("lock"), Ok(SystemAction::Lock));
+        assert_eq!(plan_system("sleep"), Ok(SystemAction::Sleep));
+        assert_eq!(plan_system("screenoff"), Ok(SystemAction::ScreenOff));
+        assert_eq!(plan_system("taskmgr"), Ok(SystemAction::Launch(launch("taskmgr.exe", "", None))));
+        assert_eq!(plan_system("desktop"), Ok(SystemAction::Launch(launch("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}", "", None))));
+        assert!(plan_system("shutdown").is_err());
     }
 }
