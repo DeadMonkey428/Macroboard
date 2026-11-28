@@ -552,6 +552,7 @@ impl Shared {
                 return;
             }
             let (map, actions) = s.active_map();
+            self.now_playing.want(s.oled_live.values().any(|w| *w == Widget::Song));
             let info = (!s.oled_live.is_empty()).then(|| oled_live::Info {
                 time: pcinfo::local_time(),
                 cpu: self.cpu.lock().unwrap().1,

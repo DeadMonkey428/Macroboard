@@ -1,4 +1,5 @@
 //! Messwerte vom PC für Live-OLED: Ortszeit, CPU-Auslastung, laufender Song (Windows-Mediensteuerung).
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,44 +60,74 @@ fn system_times() -> Option<(u64, u64)> {
     None
 }
 
-/// Laufender Song (Titel, Interpret), alle 2 s im eigenen Thread abgefragt – die Mediensteuerung kann blockieren.
+/// Laufender Song (Titel, Interpret), alle 2 s im eigenen Thread abgefragt – aber nur, solange eine Taste
+/// das Song-Widget zeigt (`want`). Die Mediensteuerung kann blockieren; dann wartet nur dieser eine Thread.
 #[derive(Clone, Default)]
-pub struct NowPlaying(Arc<Mutex<Option<(String, String)>>>);
+pub struct NowPlaying {
+    song: Arc<Mutex<Option<(String, String)>>>,
+    wanted: Arc<AtomicBool>,
+}
 
 impl NowPlaying {
     pub fn start() -> Self {
         let me = NowPlaying::default();
-        let st = me.0.clone();
-        std::thread::spawn(move || loop {
+        let (st, wanted) = (me.song.clone(), me.wanted.clone());
+        std::thread::spawn(move || {
             #[cfg(windows)]
-            // SAFETY: Thread-Apartment für WinRT; mehrfach aufrufen ist harmlos.
+            // SAFETY: Thread-Apartment für WinRT, einmal für diesen Thread.
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }
-            let song = query();
-            *st.lock().unwrap() = song;
-            std::thread::sleep(Duration::from_secs(2));
+            let mut media = Media::default();
+            loop {
+                if wanted.load(Ordering::Relaxed) {
+                    *st.lock().unwrap() = media.query();
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
         });
         me
     }
 
+    /// Abfragen nur, wenn ein Display den Song zeigt.
+    pub fn want(&self, on: bool) {
+        self.wanted.store(on, Ordering::Relaxed);
+    }
+
     pub fn get(&self) -> Option<(String, String)> {
-        self.0.lock().unwrap().clone()
+        self.song.lock().unwrap().clone()
     }
 }
 
+/// Ein Manager für die ganze Laufzeit. Früher entstand alle 2 s ein neuer – Windows hängt an jeden eigene
+/// Hilfs-Threads, und reagiert eine Medien-App nicht, bleiben die für immer stehen (Tausende, über 1 GB).
 #[cfg(windows)]
-fn query() -> Option<(String, String)> {
-    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
-    let session = Manager::RequestAsync().ok()?.join().ok()?.GetCurrentSession().ok()?;
-    let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-    let title = props.Title().ok()?.to_string();
-    (!title.is_empty()).then(|| (title, props.Artist().map(|a| a.to_string()).unwrap_or_default()))
+#[derive(Default)]
+struct Media(Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager>);
+
+#[cfg(windows)]
+impl Media {
+    fn query(&mut self) -> Option<(String, String)> {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
+        if self.0.is_none() {
+            self.0 = Some(Manager::RequestAsync().ok()?.join().ok()?);
+        }
+        let session = self.0.as_ref()?.GetCurrentSession().ok()?;
+        let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let title = props.Title().ok()?.to_string();
+        (!title.is_empty()).then(|| (title, props.Artist().map(|a| a.to_string()).unwrap_or_default()))
+    }
 }
 
 #[cfg(not(windows))]
-fn query() -> Option<(String, String)> {
-    None
+#[derive(Default)]
+struct Media;
+
+#[cfg(not(windows))]
+impl Media {
+    fn query(&mut self) -> Option<(String, String)> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -112,11 +143,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore] // von Hand: Threads beim Abfragen zählen (Leck-Suche)
+    fn now_playing_threads() {
+        let mut media = Media::default();
+        for i in 0..300 {
+            let _ = media.query();
+            if i % 50 == 0 {
+                eprintln!("query {i}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        eprintln!("fertig, warte");
+        std::thread::sleep(Duration::from_secs(25));
+    }
+
+    #[test]
     #[ignore] // von Hand: echte Werte
     fn reads_real_values() {
         let mut m = CpuMeter::default();
         m.sample();
         std::thread::sleep(Duration::from_millis(300));
-        eprintln!("Zeit {:?} CPU {:?} Song {:?}", local_time(), m.sample(), query());
+        eprintln!("Zeit {:?} CPU {:?} Song {:?}", local_time(), m.sample(), Media::default().query());
     }
 }
