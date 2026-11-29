@@ -68,6 +68,7 @@ impl AudioMonitor {
             state.bass_beat = 0.0;
             state.melody_beat = 0.0;
             state.music_section = 0;
+            state.kickroll_active = false;
         }
         Ok(())
     }
@@ -127,13 +128,14 @@ mod imp {
             };
             let Some(samples) = samples else { return };
             let mono: Vec<f32> = samples.chunks(channels).map(|frame| frame.iter().sum::<f32>() / frame.len() as f32).collect();
-            if let Some((bands, kick_beat, bass_beat, melody_beat, music_section)) = analyzer.push(&mono) {
+            if let Some((bands, kick_beat, bass_beat, melody_beat, music_section, kickroll_active)) = analyzer.push(&mono) {
                 let mut current = state.lock().unwrap();
                 current.music_bands = Some(bands);
                 current.kick_beat = kick_beat;
                 current.bass_beat = bass_beat;
                 current.melody_beat = melody_beat;
                 current.music_section = music_section;
+                current.kickroll_active = kickroll_active;
             }
         };
         let stream = device.build_input_stream_raw(config, sample_format, callback, |err| eprintln!("Audio loopback: {err}"), None).ok()?;
@@ -166,6 +168,7 @@ mod imp {
         section: u8,
         section_since: Instant,
         drop_until: Option<Instant>,
+        kickroll_until: Option<Instant>,
     }
 
     impl SpectrumAnalyzer {
@@ -187,10 +190,11 @@ mod imp {
                 section: 0,
                 section_since: now,
                 drop_until: None,
+                kickroll_until: None,
             }
         }
 
-        fn push(&mut self, input: &[f32]) -> Option<([f32; 4], f32, f32, f32, u8)> {
+        fn push(&mut self, input: &[f32]) -> Option<([f32; 4], f32, f32, f32, u8, bool)> {
             self.samples.extend(input.iter().copied());
             let mut latest = None;
             while self.samples.len() >= 1024 {
@@ -231,8 +235,13 @@ mod imp {
                         && now.duration_since(self.last_onsets[i]).as_millis() > cooldown_ms
                     {
                         let interval = now.duration_since(self.last_onsets[i]).as_secs_f32();
-                        let max_duration: f32 = match i { 0 => 0.15, 1 => 0.24, _ => 0.16 };
-                        self.pulse_durations[i] = max_duration.min((interval * 0.45).max(0.07));
+                        if i == 0 {
+                            self.kickroll_until = if interval < 0.24 {
+                                Some(now + std::time::Duration::from_millis(220))
+                            } else { None };
+                        }
+                        let max_duration: f32 = match i { 0 => 0.24, 1 => 0.30, _ => 0.20 };
+                        self.pulse_durations[i] = max_duration.min((interval * 0.70).max(0.07));
                         self.pulse_started[i] = Some(now);
                         self.last_onsets[i] = now;
                         self.onset_armed[i] = false;
@@ -240,9 +249,11 @@ mod imp {
                     }
                     let average_follow = match i { 0 => 0.045, 1 => 0.06, _ => 0.10 };
                     self.averages[i] = self.averages[i] * (1.0 - average_follow) + selected[i] * average_follow;
-                    pulses[i] = self.pulse_started[i]
-                        .map(|at| (1.0 - now.duration_since(at).as_secs_f32() / self.pulse_durations[i]).clamp(0.0, 1.0))
-                        .unwrap_or(0.0);
+                    pulses[i] = self.pulse_started[i].map(|at| {
+                        let elapsed = now.duration_since(at).as_secs_f32();
+                        if i == 2 { (-elapsed / 0.16).exp() }
+                        else { (1.0 - elapsed / self.pulse_durations[i]).clamp(0.0, 1.0).sqrt() }
+                    }).unwrap_or(0.0);
                 }
                 let section_level = bands[1] + bands[2] * 0.75;
                 self.previous_section_energy = self.section_energy;
@@ -260,7 +271,8 @@ mod imp {
                     self.section = next_section;
                     self.section_since = now;
                 }
-                latest = Some((bands, pulses[0], pulses[1], pulses[2], self.section));
+                let kickroll_active = self.kickroll_until.is_some_and(|until| now < until);
+                latest = Some((bands, pulses[0], pulses[1], pulses[2], self.section, kickroll_active));
             }
             latest
         }

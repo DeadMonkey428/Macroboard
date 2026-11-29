@@ -81,7 +81,7 @@ export interface AppState {
   /** Soundboard-Bibliothek */
   sounds: { sounds: Sound[]; master: number; mirror?: string | null };
   /** Windows: Mikro/Lautsprecher stumm? (null = unbekannt) */
-  audio: { mic: boolean | null; speaker: boolean | null; volume?: number | null; music_bands?: [number, number, number, number] | null; kick_beat?: number; bass_beat?: number; melody_beat?: number; music_section?: number };
+  audio: { mic: boolean | null; speaker: boolean | null; volume?: number | null; music_bands?: [number, number, number, number] | null; kick_beat?: number; bass_beat?: number; melody_beat?: number; music_section?: number; kickroll_active?: boolean };
   /** Status-Licht je Taste (liegt über allen Effekten) */
   status_leds: ([number, number, number] | null)[];
   /** Programm-Profile (v8) und das gerade am Board geltende */

@@ -1115,7 +1115,8 @@ impl Shared {
                 s.music_mixer_effect = mixer_effect.map(str::to_owned);
                 let mixer_section = s.prefs.music_mixer.then_some(audio.music_section);
                 let leds = s.config.as_ref().map(|c| &c["leds"]);
-                let use_rest_color = matches!(s.prefs.music_source.as_str(), "kick" | "bass" | "kick_bass");
+                let use_rest_color = audio.kickroll_active
+                    && matches!(s.prefs.music_source.as_str(), "kick" | "bass" | "kick_bass");
                 let signal_active = bands.is_some_and(|b| b.iter().any(|v| *v > 0.002));
                 music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, s.prefs.music_rest_color, use_rest_color, signal_active, mixer_effect, mixer_section)
             } else {
