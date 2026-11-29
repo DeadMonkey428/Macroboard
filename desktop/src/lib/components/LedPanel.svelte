@@ -1,6 +1,7 @@
 <script lang="ts">
   // Reiter „Licht“: Effekt fürs ganze Board · Farbe der gewählten Taste · Effekt beim Drücken.
-  import { appState, updateConfig } from "$lib/store";
+  import { appState, lastError, updateConfig } from "$lib/store";
+  import { invoke } from "@tauri-apps/api/core";
   import { FX, fxValue, migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
 
   let { index, onselect }: { index: number; onselect: (i: number) => void } = $props();
@@ -56,6 +57,13 @@
 
 {#if leds}
   <div class="dock-cols">
+    <div class="sec">
+      <label class="check">
+        <input type="checkbox" checked={$appState?.prefs?.music_leds ?? false} disabled={($appState?.proto ?? 0) < 7}
+          onchange={(e) => invoke("set_music_leds", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
+        Auf LEDs reagieren
+      </label>
+    </div>
     <div class="sec">
       <div class="sec-h">Effekt · ganzes Board</div>
       <div class="grid-3">

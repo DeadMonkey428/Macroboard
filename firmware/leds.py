@@ -49,7 +49,7 @@ def _hash(n):
     return (n * 1103515245 + 12345) % 2147483648
 
 
-def frame(leds, t, pressed, since=None):
+def frame(leds, t, pressed, since=None, status=None):
     """t: Effekt-Uhr in s; pressed: 9 bool; since: s seit letztem Druck je Taste (für reaktive Effekte)."""
     effect = leds["effect"]
     speed = leds["speed"]
@@ -103,6 +103,8 @@ def frame(leds, t, pressed, since=None):
         px = [_scale(colors[i], glow) if _hash(step * 9 + i) % 10 < dens else (0, 0, 0) for i in range(9)]
     else:
         px = [(0, 0, 0)] * 9
+    if status is not None:
+        px = [px[i] if c is None else tuple(c) for i, c in enumerate(status)]
     return press(leds, px, t, pressed, since)
 
 

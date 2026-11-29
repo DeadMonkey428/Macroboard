@@ -9,6 +9,9 @@ pub struct Prefs {
     /// aus nach so vielen Minuten ohne Eingabe; 0 = nie
     #[serde(default = "fifteen")]
     pub idle_min: u32,
+    /// Musikreaktion der LEDs aktiv?
+    #[serde(default)]
+    pub music_leds: bool,
 }
 
 fn yes() -> bool {
@@ -20,7 +23,7 @@ fn fifteen() -> u32 {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sleep_lock: true, idle_min: 15 }
+        Prefs { sleep_lock: true, idle_min: 15, music_leds: false }
     }
 }
 
@@ -65,7 +68,7 @@ mod tests {
         assert!(want_sleep(&p, true, 0));
         assert!(!want_sleep(&p, false, 14 * 60 + 59));
         assert!(want_sleep(&p, false, 15 * 60));
-        let off = Prefs { sleep_lock: false, idle_min: 0 };
+        let off = Prefs { sleep_lock: false, idle_min: 0, ..Prefs::default() };
         assert!(!want_sleep(&off, true, 99_999));
     }
 
@@ -77,8 +80,8 @@ mod tests {
         let _ = std::fs::remove_file(&f);
         assert_eq!(load(&f), Prefs::default());
         std::fs::write(&f, r#"{"idle_min":5}"#).unwrap();
-        assert_eq!(load(&f), Prefs { sleep_lock: true, idle_min: 5 });
-        save(&f, &Prefs { sleep_lock: false, idle_min: 30 }).unwrap();
-        assert_eq!(load(&f), Prefs { sleep_lock: false, idle_min: 30 });
+        assert_eq!(load(&f), Prefs { sleep_lock: true, idle_min: 5, ..Prefs::default() });
+        save(&f, &Prefs { sleep_lock: false, idle_min: 30, ..Prefs::default() }).unwrap();
+        assert_eq!(load(&f), Prefs { sleep_lock: false, idle_min: 30, ..Prefs::default() });
     }
 }

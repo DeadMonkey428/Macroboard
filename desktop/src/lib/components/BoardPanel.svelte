@@ -110,8 +110,8 @@
   }
 
   // --- Ruhezustand ---
-  const prefs = $derived($appState?.prefs ?? { sleep_lock: true, idle_min: 15 });
-  function setPrefs(change: Partial<{ sleep_lock: boolean; idle_min: number }>) {
+  const prefs = $derived($appState?.prefs ?? { sleep_lock: true, idle_min: 15, music_leds: false });
+  function setPrefs(change: Partial<{ sleep_lock: boolean; idle_min: number; music_leds: boolean }>) {
     invoke("set_sleep_prefs", { prefs: { ...prefs, ...change } }).catch((e) => lastError.set(String(e)));
   }
 

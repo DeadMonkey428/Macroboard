@@ -134,8 +134,10 @@ impl Shared {
         let profiles = keymap::load(&profiles_path);
         let prefs_path = actions_path.with_file_name("prefs.json");
         let prefs = crate::sleep::load(&prefs_path);
+        let audio = AudioMonitor::start();
+        let audio_error = if prefs.music_leds { audio.set_music_capture(true).err() } else { None };
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, last_error: audio_error, ..Default::default() }),
             prefs_path,
             tray_sig: Mutex::new(String::new()),
             sleep_sent: Mutex::new(None),
@@ -149,7 +151,7 @@ impl Shared {
             sounds_dir: actions_path.with_file_name("sounds"),
             sounds_path,
             player: SoundPlayer::start(),
-            audio: AudioMonitor::start(),
+            audio,
             status_sent: Mutex::new(None),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
@@ -941,6 +943,23 @@ impl Shared {
         Ok(())
     }
 
+    pub fn set_music_leds(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let old_prefs = self.snapshot().prefs;
+        let mut prefs = old_prefs.clone();
+        prefs.music_leds = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        if let Err(error) = self.audio.set_music_capture(on) {
+            let _ = crate::sleep::save(&self.prefs_path, &old_prefs);
+            return Err(error);
+        }
+        self.state.lock().unwrap().prefs = prefs;
+        self.now_playing.want(on || self.snapshot().oled_live.values().any(|w| *w == Widget::Song));
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
     /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
     pub fn flip_toggle(&self, app: &AppHandle, slot: &str) {
         {
@@ -1010,7 +1029,12 @@ impl Shared {
         let (colors, changed, send) = {
             let mut s = self.state.lock().unwrap();
             let (map, actions) = s.active_map();
-            let colors = status::status_colors(map, actions, audio, &s.toggles);
+            self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
+            let colors = if s.prefs.music_leds {
+                music_colors(audio.music_bands, audio.beat, self.now_playing.get().as_ref(), self.now())
+            } else {
+                status::status_colors(map, actions, audio, &s.toggles)
+            };
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
             s.status_leds = colors.clone();
@@ -1076,4 +1100,35 @@ impl Shared {
             }
         }
     }
+}
+
+/// Der dominante Frequenzbereich wÃ¤hlt das LED-Muster; ein erkannter Beat lÃ¶st einen kurzen Blitz aus.
+fn music_colors(bands: Option<[f32; 3]>, beat: bool, song: Option<&(String, String)>, elapsed_ms: u64) -> Vec<Option<[u8; 3]>> {
+    use std::hash::{Hash, Hasher};
+    let Some(bands) = bands else { return vec![None; 9] };
+    if bands.iter().copied().fold(0.0_f32, f32::max) < 0.012 { return vec![None; 9]; }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    song.map(|(title, artist)| { title.hash(&mut h); artist.hash(&mut h); });
+    let hue = (h.finish() % 360) as f32;
+    let style = bands.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap_or(0);
+    let energy = (0.16 + (bands[0] * 0.9 + bands[1] * 0.45 + bands[2] * 0.22).sqrt() * 2.0).clamp(0.0, 1.0);
+    (0..9).map(|i| {
+        if beat && (style == 0 || i % 3 == 0) { return Some([255, 255, 255]); }
+        let (phase, brightness) = match style {
+            0 => ((hue + i as f32 * 18.0) % 360.0, energy),
+            1 => ((hue + i as f32 * 24.0 + elapsed_ms as f32 / 22.0) % 360.0, energy),
+            _ => {
+                let head = (elapsed_ms / 75 % 9) as usize;
+                let tail = (head + 9 - i) % 9;
+                ((hue + tail as f32 * 13.0) % 360.0, energy * (1.0 - tail as f32 * 0.09))
+            }
+        };
+        let c = 255.0 * brightness;
+        let x = c * (1.0 - (((phase / 60.0) % 2.0) - 1.0).abs());
+        let (r, g, b) = match (phase / 60.0) as u8 {
+            0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
+            3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
+        };
+        Some([r as u8, g as u8, b as u8])
+    }).collect()
 }

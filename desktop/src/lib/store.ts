@@ -93,7 +93,7 @@ export interface AppState {
   /** Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (je Slot) */
   toggles: Record<string, boolean>;
   /** Ruhezustand: Einstellungen und ob das Board gerade schläft */
-  prefs: { sleep_lock: boolean; idle_min: number };
+  prefs: { sleep_lock: boolean; idle_min: number; music_leds: boolean };
   asleep: boolean;
   /** Profil fest eingestellt (Tray): null = automatisch, "" = Standard, sonst Profil-ID */
   profile_pin: string | null;
