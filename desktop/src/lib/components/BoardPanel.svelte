@@ -110,8 +110,8 @@
   }
 
   // --- Ruhezustand ---
-  const prefs = $derived($appState?.prefs ?? { sleep_lock: true, idle_min: 15, music_leds: false, music_source: "bass" as const });
-  function setPrefs(change: Partial<{ sleep_lock: boolean; idle_min: number; music_leds: boolean; music_source: "bass" | "melody" }>) {
+  const prefs = $derived($appState?.prefs ?? { sleep_lock: true, idle_min: 15, music_leds: false, music_source: "bass" as const, music_auto_colors: true, music_sensitivity: 2 as const, music_mixer: false });
+  function setPrefs(change: Partial<{ sleep_lock: boolean; idle_min: number; music_leds: boolean; music_source: "kick" | "bass" | "kick_bass" | "melody"; music_auto_colors: boolean; music_sensitivity: 1 | 2 | 3; music_mixer: boolean }>) {
     invoke("set_sleep_prefs", { prefs: { ...prefs, ...change } }).catch((e) => lastError.set(String(e)));
   }
 

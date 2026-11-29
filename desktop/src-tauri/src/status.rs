@@ -1,4 +1,4 @@
-﻿//! Status-Licht: welche Taste zeigt gerade welchen PC-Zustand (Firmware `set_status`, Protokoll v7).
+//! Status-Licht: welche Taste zeigt gerade welchen PC-Zustand (Firmware `set_status`, Protokoll v7).
 use crate::actions::{Action, Actions};
 use std::collections::BTreeMap;
 
@@ -30,9 +30,12 @@ pub struct Audio {
     /// Lautstärke des Wiedergabegeräts 0–1 (Live-OLED)
     pub volume: Option<f32>,
     /// Spitzenpegel des laufenden Windows-Wiedergabegeräts (0–1).
-    pub music_bands: Option<[f32; 3]>,
+    pub music_bands: Option<[f32; 4]>,
+    pub kick_beat: f32,
     pub bass_beat: f32,
     pub melody_beat: f32,
+    /// Mixer classification: 0 = ruhig, 1 = Beat, 2 = Aufbau, 3 = Drop.
+    pub music_section: u8,
 }
 
 /// Farbe je Taste (9): Mikro-Tasten rot, wenn das Mikro stumm ist; „Stumm“-Medientasten rot, wenn der Lautsprecher stumm ist;
@@ -80,17 +83,17 @@ mod tests {
     #[test]
     fn mic_key_red_only_while_muted() {
         let (c, a) = setup();
-        let on = status_colors(&c, &a, Audio { mic: Some(true), speaker: Some(false), volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 }, &NO);
+        let on = status_colors(&c, &a, Audio { mic: Some(true), speaker: Some(false), volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 }, &NO);
         assert_eq!(on[0], Some(RED));
         assert!(on.iter().enumerate().all(|(i, x)| i == 0 || x.is_none()), "{on:?}");
-        assert!(status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(false), volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 }, &NO).iter().all(Option::is_none));
+        assert!(status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(false), volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 }, &NO).iter().all(Option::is_none));
         assert!(status_colors(&c, &a, Audio::default(), &NO).iter().all(Option::is_none)); // unbekannt = aus
     }
 
     #[test]
     fn mute_media_key_red_while_speaker_muted() {
         let (c, a) = setup();
-        let on = status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(true), volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 }, &NO);
+        let on = status_colors(&c, &a, Audio { mic: Some(false), speaker: Some(true), volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 }, &NO);
         assert_eq!(on[1], Some(RED));
         assert_eq!(on.iter().filter(|x| x.is_some()).count(), 1);
     }
@@ -108,7 +111,7 @@ mod tests {
         let (c, mut a) = setup();
         a.keys.insert("0".into(), toggle("mic"));
         a.keys.insert("2".into(), toggle("keys"));
-        let audio = |mic| Audio { mic, speaker: Some(false), volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 };
+        let audio = |mic| Audio { mic, speaker: Some(false), volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 };
         let on = status_colors(&c, &a, audio(Some(false)), &NO);
         assert_eq!((on[0], on[2]), (Some(GREEN), Some(GREEN)));
         let mut t = Toggles::new();
@@ -121,7 +124,7 @@ mod tests {
     #[test]
     fn toggle_state_aus_mikro_oder_gedaechtnis() {
         let mut t = Toggles::new();
-        let a = Audio { mic: Some(true), speaker: None, volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 };
+        let a = Audio { mic: Some(true), speaker: None, volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 };
         assert_eq!(toggle_on(&toggle("mic"), "4", a, &t), Some(true));
         assert_eq!(toggle_on(&toggle("keys"), "4", a, &t), Some(false));
         t.insert("4".into(), true);
@@ -131,6 +134,6 @@ mod tests {
 
     #[test]
     fn always_nine_entries_even_without_config() {
-        assert_eq!(status_colors(&json!(null), &Actions::default(), Audio { mic: Some(true), speaker: Some(true), volume: None, music_bands: None, bass_beat: 0.0, melody_beat: 0.0 }, &NO), vec![None; 9]);
+        assert_eq!(status_colors(&json!(null), &Actions::default(), Audio { mic: Some(true), speaker: Some(true), volume: None, music_bands: None, kick_beat: 0.0, bass_beat: 0.0, melody_beat: 0.0, music_section: 0 }, &NO), vec![None; 9]);
     }
 }

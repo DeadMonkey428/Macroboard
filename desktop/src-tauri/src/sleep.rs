@@ -15,6 +15,15 @@ pub struct Prefs {
     /// bass oder melody, getrennte Frequenzquellen.
     #[serde(default = "bass_source")]
     pub music_source: String,
+    /// Musikmodus erstellt eine passende Farbpalette statt der eingestellten LED-Farben.
+    #[serde(default = "yes")]
+    pub music_auto_colors: bool,
+    /// Musikreaktion: 1 = sanft, 2 = normal, 3 = stark.
+    #[serde(default = "normal_sensitivity")]
+    pub music_sensitivity: u8,
+    /// Erkennt grobe Songabschnitte und wechselt passend den Board-Effekt.
+    #[serde(default)]
+    pub music_mixer: bool,
 }
 
 fn yes() -> bool {
@@ -24,10 +33,11 @@ fn fifteen() -> u32 {
     15
 }
 fn bass_source() -> String { "bass".into() }
+fn normal_sensitivity() -> u8 { 2 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source() }
+        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source(), music_auto_colors: true, music_sensitivity: normal_sensitivity(), music_mixer: false }
     }
 }
 

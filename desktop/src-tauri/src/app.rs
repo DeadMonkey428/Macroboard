@@ -961,7 +961,7 @@ impl Shared {
     }
 
     pub fn set_music_source(&self, app: &AppHandle, source: String) -> Result<(), String> {
-        if source != "bass" && source != "melody" { return Err("Unbekannte Musikquelle".into()); }
+        if !matches!(source.as_str(), "kick" | "bass" | "kick_bass" | "melody") { return Err("Unbekannte Musikquelle".into()); }
         let mut prefs = self.snapshot().prefs;
         prefs.music_source = source;
         crate::sleep::save(&self.prefs_path, &prefs)?;
@@ -971,6 +971,42 @@ impl Shared {
         self.emit_state(app);
         Ok(())
     }
+
+    pub fn set_music_auto_colors(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_auto_colors = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_sensitivity(&self, app: &AppHandle, sensitivity: u8) -> Result<(), String> {
+        if !(1..=3).contains(&sensitivity) { return Err("Pegel muss zwischen 1 und 3 liegen".into()); }
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_sensitivity = sensitivity;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_mixer(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_mixer = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+
 
     /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
     pub fn flip_toggle(&self, app: &AppHandle, slot: &str) {
@@ -1044,10 +1080,18 @@ impl Shared {
             self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
             let colors = if s.prefs.music_leds {
                 let bands = audio.music_bands;
-                let level = bands.map(|b| if s.prefs.music_source == "melody" { b[1].max(b[2]) } else { b[0] });
-                let beat = if s.prefs.music_source == "melody" { audio.melody_beat } else { audio.bass_beat };
+                // Melody uses the mid band only; high frequencies often contain hi-hats and made it noisy.
+                let (level, beat) = bands.map(|b| match s.prefs.music_source.as_str() {
+                    "kick" => (b[0] * 1.15, audio.kick_beat * 1.1),
+                    "kick_bass" => (b[0].max(b[1] * 1.35), audio.kick_beat * 1.2),
+                    "melody" => (b[2], audio.melody_beat),
+                    _ => (b[1] * 1.4, audio.bass_beat * 1.3),
+                }).unwrap_or((0.0, 0.0));
                 let leds = s.config.as_ref().map(|c| &c["leds"]);
-                music_colors(level, beat, leds, self.now_playing.get().as_ref(), self.now())
+                let mixer_effect = if s.prefs.music_mixer {
+                    Some(match audio.music_section { 0 => "breathe", 2 => "plasma", 3 => "comet", _ => "wave" })
+                } else { None };
+                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, mixer_effect)
             } else {
                 status::status_colors(map, actions, audio, &s.toggles)
             };
@@ -1119,19 +1163,20 @@ impl Shared {
 }
 
 /// Combines the selected board effect with one selected audio source.
-fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64) -> Vec<Option<[u8; 3]>> {
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, mixer_effect: Option<&str>) -> Vec<Option<[u8; 3]>> {
     use std::hash::{Hash, Hasher};
     let Some(level) = level else { return vec![None; 9] };
     if level < 0.008 { return vec![None; 9]; }
     let Some(leds) = leds else { return vec![None; 9] };
-    let effect = leds["effect"].as_str().unwrap_or("rainbow");
+    let effect = mixer_effect.unwrap_or_else(|| leds["effect"].as_str().unwrap_or("rainbow"));
     if effect == "off" { return vec![None; 9]; }
     let speed = leds["speed"].as_f64().unwrap_or(5.0).clamp(1.0, 10.0) as f32;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     song.map(|(title, artist)| { title.hash(&mut hash); artist.hash(&mut hash); });
     let song_hue = (hash.finish() % 360) as f32;
-    let energy = (0.10 + level.sqrt() * 2.0).clamp(0.10, 1.0);
-    let beat = beat.clamp(0.0, 1.0);
+    let gain = match sensitivity { 1 => 0.72, 3 => 1.55, _ => 1.0 };
+    let energy = (0.10 + (level * gain).sqrt() * 2.0).clamp(0.10, 1.0);
+    let beat = (beat * gain).clamp(0.0, 1.0);
     (0..9).map(|i| {
         let user_color = leds["colors"][i].as_array().map(|c| [
             c.first().and_then(Value::as_u64).unwrap_or(255) as u8,
@@ -1162,6 +1207,11 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
             "plasma" => (hsv(song_hue + position * 24.0 + (t * speed + position).sin() * 38.0, energy), 1.0),
             _ => (hsv(song_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
         };
+        let rgb = if auto_colors {
+            if matches!(effect, "static" | "breathe" | "dim" | "twinkle") {
+                hsv(song_hue + position * 18.0, 1.0)
+            } else { rgb }
+        } else { user_color };
         let mut color = [
             (rgb[0] as f32 * brightness).clamp(0.0, 255.0),
             (rgb[1] as f32 * brightness).clamp(0.0, 255.0),

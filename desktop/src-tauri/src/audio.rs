@@ -64,8 +64,10 @@ impl AudioMonitor {
             stream.take();
             let mut state = self.state.lock().unwrap();
             state.music_bands = None;
+            state.kick_beat = 0.0;
             state.bass_beat = 0.0;
             state.melody_beat = 0.0;
+            state.music_section = 0;
         }
         Ok(())
     }
@@ -125,11 +127,13 @@ mod imp {
             };
             let Some(samples) = samples else { return };
             let mono: Vec<f32> = samples.chunks(channels).map(|frame| frame.iter().sum::<f32>() / frame.len() as f32).collect();
-            if let Some((bands, bass_beat, melody_beat)) = analyzer.push(&mono) {
+            if let Some((bands, kick_beat, bass_beat, melody_beat, music_section)) = analyzer.push(&mono) {
                 let mut current = state.lock().unwrap();
                 current.music_bands = Some(bands);
+                current.kick_beat = kick_beat;
                 current.bass_beat = bass_beat;
                 current.melody_beat = melody_beat;
+                current.music_section = music_section;
             }
         };
         let stream = device.build_input_stream_raw(config, sample_format, callback, |err| eprintln!("Audio loopback: {err}"), None).ok()?;
@@ -149,10 +153,15 @@ mod imp {
     struct SpectrumAnalyzer {
         sample_rate: f32,
         samples: VecDeque<f32>,
-        smoothed: [f32; 3],
-        averages: [f32; 2],
-        last_onsets: [Instant; 2],
-        pulse_started: [Option<Instant>; 2],
+        smoothed: [f32; 4],
+        averages: [f32; 3],
+        last_onsets: [Instant; 3],
+        pulse_started: [Option<Instant>; 3],
+        section_energy: f32,
+        section_baseline: f32,
+        section: u8,
+        section_since: Instant,
+        drop_until: Option<Instant>,
     }
 
     impl SpectrumAnalyzer {
@@ -161,45 +170,73 @@ mod imp {
             Self {
                 sample_rate,
                 samples: VecDeque::with_capacity(2048),
-                smoothed: [0.0; 3],
-                averages: [0.0; 2],
-                last_onsets: [now - std::time::Duration::from_secs(1); 2],
-                pulse_started: [None; 2],
+                smoothed: [0.0; 4],
+                averages: [0.0; 3],
+                last_onsets: [now - std::time::Duration::from_secs(1); 3],
+                pulse_started: [None; 3],
+                section_energy: 0.0,
+                section_baseline: 0.0,
+                section: 0,
+                section_since: now,
+                drop_until: None,
             }
         }
 
-        fn push(&mut self, input: &[f32]) -> Option<([f32; 3], f32, f32)> {
+        fn push(&mut self, input: &[f32]) -> Option<([f32; 4], f32, f32, f32, u8)> {
             self.samples.extend(input.iter().copied());
             let mut latest = None;
             while self.samples.len() >= 1024 {
                 let frame: Vec<f32> = self.samples.iter().take(1024).copied().collect();
                 for _ in 0..512 { self.samples.pop_front(); }
                 let raw = [
+                    band_level(&frame, self.sample_rate, &[35.0, 45.0, 55.0, 65.0, 75.0, 90.0, 110.0, 130.0]),
                     band_level(&frame, self.sample_rate, &[55.0, 70.0, 90.0, 115.0, 145.0, 180.0, 220.0]),
-                    band_level(&frame, self.sample_rate, &[260.0, 340.0, 450.0, 600.0, 800.0, 1050.0, 1400.0, 1800.0]),
+                    band_level(&frame, self.sample_rate, &[220.0, 280.0, 350.0, 440.0, 550.0, 700.0, 900.0, 1150.0, 1450.0, 1800.0, 2200.0]),
                     band_level(&frame, self.sample_rate, &[2300.0, 3000.0, 3900.0, 5100.0, 6700.0, 8500.0, 10500.0]),
                 ];
                 let now = Instant::now();
-                for i in 0..3 {
+                for i in 0..4 {
                     let smoothing = if raw[i] > self.smoothed[i] { 0.34 } else { 0.055 };
                     self.smoothed[i] += (raw[i] - self.smoothed[i]) * smoothing;
                 }
                 let bands = self.smoothed;
-                let selected = [bands[0], bands[1].max(bands[2])]; // melodie schließt Bass ausdrücklich aus
-                let mut pulses = [0.0; 2];
-                for i in 0..2 {
-                    if selected[i] > (self.averages[i] * 1.5).max(0.02)
-                        && now.duration_since(self.last_onsets[i]).as_millis() > 220
+                // Kick, full bass, and pitched midrange are detected independently.
+                let selected = [bands[0], bands[1], bands[2]];
+                let mut pulses = [0.0; 3];
+                for i in 0..3 {
+                    let (ratio, floor, cooldown_ms) = match i {
+                        0 => (1.60, 0.014, 110),
+                        1 => (1.32, 0.015, 180),
+                        _ => (1.22, 0.012, 145),
+                    };
+                    let threshold = (self.averages[i] * ratio).max(floor);
+                    if selected[i] > threshold
+                        && now.duration_since(self.last_onsets[i]).as_millis() > cooldown_ms
                     {
                         self.pulse_started[i] = Some(now);
                         self.last_onsets[i] = now;
                     }
-                    self.averages[i] = self.averages[i] * 0.94 + selected[i] * 0.06;
+                    let average_follow = if i == 2 { 0.10 } else { 0.06 };
+                    self.averages[i] = self.averages[i] * (1.0 - average_follow) + selected[i] * average_follow;
                     pulses[i] = self.pulse_started[i]
-                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / 0.20).exp())
+                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / match i { 0 => 0.11, 1 => 0.20, _ => 0.16 }).exp())
                         .unwrap_or(0.0);
                 }
-                latest = Some((bands, pulses[0], pulses[1]));
+                let section_level = bands[1] + bands[2] * 0.75;
+                self.section_energy = self.section_energy * 0.82 + section_level * 0.18;
+                self.section_baseline = self.section_baseline * 0.99 + self.section_energy * 0.01;
+                if pulses[0] > 0.78 && self.section_energy > (self.section_baseline * 1.25).max(0.035) {
+                    self.drop_until = Some(now + std::time::Duration::from_millis(550));
+                }
+                let next_section = if self.drop_until.is_some_and(|until| now < until) { 3 }
+                    else if self.section_energy < 0.025 { 0 }
+                    else if self.section_energy > self.section_baseline * 1.18 { 2 }
+                    else { 1 };
+                if next_section != self.section && now.duration_since(self.section_since).as_millis() >= 650 {
+                    self.section = next_section;
+                    self.section_since = now;
+                }
+                latest = Some((bands, pulses[0], pulses[1], pulses[2], self.section));
             }
             latest
         }
