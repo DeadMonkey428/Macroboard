@@ -66,7 +66,7 @@ const mix = (a: RGB, b: RGB | number[], f: number): RGB => [
 const hash = (n: number) => (n * 1103515245 + 12345) % 2147483648; // exakt bis 2^53, reicht für n < 8e6
 const pymod = (a: number, b: number) => ((a % b) + b) % b; // Python-% für negative Zahlen
 
-export function frame(leds: Leds, t: number, pressed: boolean[], since: number[] = Array(9).fill(NEVER)): RGB[] {
+export function frame(leds: Leds, t: number, pressed: boolean[], since: number[] = Array(9).fill(NEVER), status?: (RGB | null)[]): RGB[] {
   leds = migrateLeds(leds);
   const { effect, speed, colors } = leds;
   const idx = Array.from({ length: 9 }, (_, i) => i);
@@ -123,6 +123,7 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
   } else {
     px = idx.map(() => BLACK);
   }
+  if (status) px = px.map((color, i) => status[i] ?? color);
   return press(leds, px, t, pressed, since);
 }
 

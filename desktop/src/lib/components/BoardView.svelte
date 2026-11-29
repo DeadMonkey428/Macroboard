@@ -114,7 +114,8 @@
         const t = s.time_ms_at ? boardTime(now, s.time_ms_at) : performance.now() / 1000;
         const since = $releasedAt.map((p) => (p ? (now - p) / 1000 : 1000));
         // Status-Licht vom PC (z. B. Mikro stumm) liegt wie am Board über allen Effekten
-        colors = frame(s.config.leds, t, $pressedKeys, since).map((c, i) => s.status_leds?.[i] ?? c);
+        // Keep the same order as firmware: music/status colors are the base, press effects go on top.
+        colors = frame(s.config.leds, t, $pressedKeys, since, s.status_leds);
       }
       raf = requestAnimationFrame(tick);
     };

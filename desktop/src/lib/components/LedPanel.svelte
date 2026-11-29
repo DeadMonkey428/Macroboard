@@ -61,8 +61,16 @@
       <label class="check">
         <input type="checkbox" checked={$appState?.prefs?.music_leds ?? false} disabled={($appState?.proto ?? 0) < 7}
           onchange={(e) => invoke("set_music_leds", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
-        Auf LEDs reagieren
+        Auf Musik reagieren
       </label>
+      {#if $appState?.prefs?.music_leds}
+        <div class="seg seg-full" role="group" aria-label="Musikquelle">
+          <button class:is-on={$appState.prefs.music_source === "bass"} aria-pressed={$appState.prefs.music_source === "bass"}
+            onclick={() => invoke("set_music_source", { source: "bass" }).catch((err) => lastError.set(String(err)))}>Bass</button>
+          <button class:is-on={$appState.prefs.music_source === "melody"} aria-pressed={$appState.prefs.music_source === "melody"}
+            onclick={() => invoke("set_music_source", { source: "melody" }).catch((err) => lastError.set(String(err)))}>Melodie</button>
+        </div>
+      {/if}
     </div>
     <div class="sec">
       <div class="sec-h">Effekt · ganzes Board</div>

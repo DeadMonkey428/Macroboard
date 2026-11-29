@@ -12,6 +12,9 @@ pub struct Prefs {
     /// Musikreaktion der LEDs aktiv?
     #[serde(default)]
     pub music_leds: bool,
+    /// bass oder melody, getrennte Frequenzquellen.
+    #[serde(default = "bass_source")]
+    pub music_source: String,
 }
 
 fn yes() -> bool {
@@ -20,10 +23,11 @@ fn yes() -> bool {
 fn fifteen() -> u32 {
     15
 }
+fn bass_source() -> String { "bass".into() }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sleep_lock: true, idle_min: 15, music_leds: false }
+        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source() }
     }
 }
 

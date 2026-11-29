@@ -960,6 +960,18 @@ impl Shared {
         Ok(())
     }
 
+    pub fn set_music_source(&self, app: &AppHandle, source: String) -> Result<(), String> {
+        if source != "bass" && source != "melody" { return Err("Unbekannte Musikquelle".into()); }
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_source = source;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
     /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
     pub fn flip_toggle(&self, app: &AppHandle, slot: &str) {
         {
@@ -1031,7 +1043,11 @@ impl Shared {
             let (map, actions) = s.active_map();
             self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
             let colors = if s.prefs.music_leds {
-                music_colors(audio.music_bands, audio.beat, self.now_playing.get().as_ref(), self.now())
+                let bands = audio.music_bands;
+                let level = bands.map(|b| if s.prefs.music_source == "melody" { b[1].max(b[2]) } else { b[0] });
+                let beat = if s.prefs.music_source == "melody" { audio.melody_beat } else { audio.bass_beat };
+                let leds = s.config.as_ref().map(|c| &c["leds"]);
+                music_colors(level, beat, leds, self.now_playing.get().as_ref(), self.now())
             } else {
                 status::status_colors(map, actions, audio, &s.toggles)
             };
@@ -1102,33 +1118,68 @@ impl Shared {
     }
 }
 
-/// Der dominante Frequenzbereich wÃ¤hlt das LED-Muster; ein erkannter Beat lÃ¶st einen kurzen Blitz aus.
-fn music_colors(bands: Option<[f32; 3]>, beat: bool, song: Option<&(String, String)>, elapsed_ms: u64) -> Vec<Option<[u8; 3]>> {
+/// Combines the selected board effect with one selected audio source.
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64) -> Vec<Option<[u8; 3]>> {
     use std::hash::{Hash, Hasher};
-    let Some(bands) = bands else { return vec![None; 9] };
-    if bands.iter().copied().fold(0.0_f32, f32::max) < 0.012 { return vec![None; 9]; }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    song.map(|(title, artist)| { title.hash(&mut h); artist.hash(&mut h); });
-    let hue = (h.finish() % 360) as f32;
-    let style = bands.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap_or(0);
-    let energy = (0.16 + (bands[0] * 0.9 + bands[1] * 0.45 + bands[2] * 0.22).sqrt() * 2.0).clamp(0.0, 1.0);
+    let Some(level) = level else { return vec![None; 9] };
+    if level < 0.008 { return vec![None; 9]; }
+    let Some(leds) = leds else { return vec![None; 9] };
+    let effect = leds["effect"].as_str().unwrap_or("rainbow");
+    if effect == "off" { return vec![None; 9]; }
+    let speed = leds["speed"].as_f64().unwrap_or(5.0).clamp(1.0, 10.0) as f32;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    song.map(|(title, artist)| { title.hash(&mut hash); artist.hash(&mut hash); });
+    let song_hue = (hash.finish() % 360) as f32;
+    let energy = (0.10 + level.sqrt() * 2.0).clamp(0.10, 1.0);
+    let beat = beat.clamp(0.0, 1.0);
     (0..9).map(|i| {
-        if beat && (style == 0 || i % 3 == 0) { return Some([255, 255, 255]); }
-        let (phase, brightness) = match style {
-            0 => ((hue + i as f32 * 18.0) % 360.0, energy),
-            1 => ((hue + i as f32 * 24.0 + elapsed_ms as f32 / 22.0) % 360.0, energy),
-            _ => {
-                let head = (elapsed_ms / 75 % 9) as usize;
-                let tail = (head + 9 - i) % 9;
-                ((hue + tail as f32 * 13.0) % 360.0, energy * (1.0 - tail as f32 * 0.09))
+        let user_color = leds["colors"][i].as_array().map(|c| [
+            c.first().and_then(Value::as_u64).unwrap_or(255) as u8,
+            c.get(1).and_then(Value::as_u64).unwrap_or(255) as u8,
+            c.get(2).and_then(Value::as_u64).unwrap_or(255) as u8,
+        ]).unwrap_or([255; 3]);
+        let position = i as f32;
+        let t = elapsed_ms as f32 / 1000.0;
+        let (rgb, brightness) = match effect {
+            "static" => (user_color, energy),
+            "breathe" => {
+                let breath = 0.35 + 0.65 * (0.5 + 0.5 * (t * speed * 1.8).sin());
+                (user_color, energy * breath)
             }
+            "dim" => (user_color, energy * 0.28),
+            "twinkle" => {
+                let sparkle = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.2 + position * 1.7).sin());
+                (user_color, energy * sparkle)
+            }
+            "comet" => {
+                let head = (elapsed_ms as f32 * speed / 180.0) % 9.0;
+                let distance = (head - position).rem_euclid(9.0);
+                let trail = (1.0 - distance / 5.0).max(0.08);
+                (hsv(song_hue + position * 8.0, energy * trail), 1.0)
+            }
+            "spectrum" => (hsv(song_hue + t * speed * 48.0, energy), 1.0),
+            "wave" => (hsv(song_hue + position * 28.0 + t * speed * 25.0, energy), 1.0),
+            "plasma" => (hsv(song_hue + position * 24.0 + (t * speed + position).sin() * 38.0, energy), 1.0),
+            _ => (hsv(song_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
         };
-        let c = 255.0 * brightness;
-        let x = c * (1.0 - (((phase / 60.0) % 2.0) - 1.0).abs());
-        let (r, g, b) = match (phase / 60.0) as u8 {
-            0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
-            3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
-        };
-        Some([r as u8, g as u8, b as u8])
+        let mut color = [
+            (rgb[0] as f32 * brightness).clamp(0.0, 255.0),
+            (rgb[1] as f32 * brightness).clamp(0.0, 255.0),
+            (rgb[2] as f32 * brightness).clamp(0.0, 255.0),
+        ];
+        // Beat highlight eases out with the detected bass/melody envelope instead of snapping off.
+        for channel in &mut color { *channel += (255.0 - *channel) * beat * 0.38; }
+        Some([color[0] as u8, color[1] as u8, color[2] as u8])
     }).collect()
+}
+
+fn hsv(hue: f32, value: f32) -> [u8; 3] {
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let c = 255.0 * value.clamp(0.0, 1.0);
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u8 {
+        0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
+        3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
+    };
+    [r as u8, g as u8, b as u8]
 }

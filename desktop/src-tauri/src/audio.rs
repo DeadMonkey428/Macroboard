@@ -64,7 +64,8 @@ impl AudioMonitor {
             stream.take();
             let mut state = self.state.lock().unwrap();
             state.music_bands = None;
-            state.beat = false;
+            state.bass_beat = 0.0;
+            state.melody_beat = 0.0;
         }
         Ok(())
     }
@@ -124,10 +125,11 @@ mod imp {
             };
             let Some(samples) = samples else { return };
             let mono: Vec<f32> = samples.chunks(channels).map(|frame| frame.iter().sum::<f32>() / frame.len() as f32).collect();
-            if let Some((bands, beat)) = analyzer.push(&mono) {
+            if let Some((bands, bass_beat, melody_beat)) = analyzer.push(&mono) {
                 let mut current = state.lock().unwrap();
                 current.music_bands = Some(bands);
-                current.beat = beat;
+                current.bass_beat = bass_beat;
+                current.melody_beat = melody_beat;
             }
         };
         let stream = device.build_input_stream_raw(config, sample_format, callback, |err| eprintln!("Audio loopback: {err}"), None).ok()?;
@@ -147,36 +149,57 @@ mod imp {
     struct SpectrumAnalyzer {
         sample_rate: f32,
         samples: VecDeque<f32>,
-        bass_avg: f32,
-        last_beat: Instant,
-        beat_until: Instant,
+        smoothed: [f32; 3],
+        averages: [f32; 2],
+        last_onsets: [Instant; 2],
+        pulse_started: [Option<Instant>; 2],
     }
 
     impl SpectrumAnalyzer {
         fn new(sample_rate: f32) -> Self {
             let now = Instant::now();
-            Self { sample_rate, samples: VecDeque::with_capacity(2048), bass_avg: 0.0, last_beat: now - std::time::Duration::from_secs(1), beat_until: now }
+            Self {
+                sample_rate,
+                samples: VecDeque::with_capacity(2048),
+                smoothed: [0.0; 3],
+                averages: [0.0; 2],
+                last_onsets: [now - std::time::Duration::from_secs(1); 2],
+                pulse_started: [None; 2],
+            }
         }
 
-        fn push(&mut self, input: &[f32]) -> Option<([f32; 3], bool)> {
+        fn push(&mut self, input: &[f32]) -> Option<([f32; 3], f32, f32)> {
             self.samples.extend(input.iter().copied());
             let mut latest = None;
             while self.samples.len() >= 1024 {
                 let frame: Vec<f32> = self.samples.iter().take(1024).copied().collect();
                 for _ in 0..512 { self.samples.pop_front(); }
-                let bands = [
+                let raw = [
                     band_level(&frame, self.sample_rate, &[55.0, 70.0, 90.0, 115.0, 145.0, 180.0, 220.0]),
                     band_level(&frame, self.sample_rate, &[260.0, 340.0, 450.0, 600.0, 800.0, 1050.0, 1400.0, 1800.0]),
                     band_level(&frame, self.sample_rate, &[2300.0, 3000.0, 3900.0, 5100.0, 6700.0, 8500.0, 10500.0]),
                 ];
                 let now = Instant::now();
-                let bass = bands[0];
-                if bass > (self.bass_avg * 1.55).max(0.025) && now.duration_since(self.last_beat).as_millis() > 220 {
-                    self.beat_until = now + std::time::Duration::from_millis(115);
-                    self.last_beat = now;
+                for i in 0..3 {
+                    let smoothing = if raw[i] > self.smoothed[i] { 0.34 } else { 0.055 };
+                    self.smoothed[i] += (raw[i] - self.smoothed[i]) * smoothing;
                 }
-                self.bass_avg = self.bass_avg * 0.94 + bass * 0.06;
-                latest = Some((bands, now < self.beat_until));
+                let bands = self.smoothed;
+                let selected = [bands[0], bands[1].max(bands[2])]; // melodie schließt Bass ausdrücklich aus
+                let mut pulses = [0.0; 2];
+                for i in 0..2 {
+                    if selected[i] > (self.averages[i] * 1.5).max(0.02)
+                        && now.duration_since(self.last_onsets[i]).as_millis() > 220
+                    {
+                        self.pulse_started[i] = Some(now);
+                        self.last_onsets[i] = now;
+                    }
+                    self.averages[i] = self.averages[i] * 0.94 + selected[i] * 0.06;
+                    pulses[i] = self.pulse_started[i]
+                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / 0.20).exp())
+                        .unwrap_or(0.0);
+                }
+                latest = Some((bands, pulses[0], pulses[1]));
             }
             latest
         }
