@@ -115,6 +115,11 @@
           <input id="music-flash-color" type="color" value={hex($appState.prefs.music_flash_color)}
             onchange={(e) => invoke("set_music_flash_color", { color: rgb(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))} />
         </div>
+        <div class="music-row">
+          <label for="music-rest-color">Farbe zwischen Beats</label>
+          <input id="music-rest-color" type="color" value={hex($appState.prefs.music_rest_color)}
+            onchange={(e) => invoke("set_music_rest_color", { color: rgb(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))} />
+        </div>
         <div class="music-preview" aria-label="Live-Vorschau der Musikreaktion">
           <div class="music-preview-label">Live-Vorschau · {EFFECTS.find((e) => e[0] === previewStyleNow)?.[1] ?? ""}{$appState.prefs.music_mixer ? ` · ${mixerSection}` : ""}</div>
           <div class="music-preview-board">

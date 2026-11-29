@@ -1008,6 +1008,17 @@ impl Shared {
         Ok(())
     }
 
+    pub fn set_music_rest_color(&self, app: &AppHandle, color: [u8; 3]) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_rest_color = color;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
     pub fn set_music_mixer(&self, app: &AppHandle, on: bool) -> Result<(), String> {
         let mut prefs = self.snapshot().prefs;
         prefs.music_mixer = on;
@@ -1104,7 +1115,9 @@ impl Shared {
                 s.music_mixer_effect = mixer_effect.map(str::to_owned);
                 let mixer_section = s.prefs.music_mixer.then_some(audio.music_section);
                 let leds = s.config.as_ref().map(|c| &c["leds"]);
-                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, mixer_effect, mixer_section)
+                let use_rest_color = matches!(s.prefs.music_source.as_str(), "kick" | "bass" | "kick_bass");
+                let signal_active = bands.is_some_and(|b| b.iter().any(|v| *v > 0.002));
+                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, s.prefs.music_rest_color, use_rest_color, signal_active, mixer_effect, mixer_section)
             } else {
                 status::status_colors(map, actions, audio, &s.toggles)
             };
@@ -1199,10 +1212,10 @@ fn mixer_effect_for(audio: Audio) -> &'static str {
     }
 }
 
-fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, flash_color: [u8; 3], mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, flash_color: [u8; 3], rest_color: [u8; 3], use_rest_color: bool, signal_active: bool, mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
     use std::hash::{Hash, Hasher};
     let Some(level) = level else { return vec![None; 9] };
-    if level < 0.002 && beat < 0.02 { return vec![None; 9]; }
+    if !signal_active && beat < 0.02 { return vec![None; 9]; }
     let Some(leds) = leds else { return vec![None; 9] };
     let effect = mixer_effect.unwrap_or_else(|| leds["effect"].as_str().unwrap_or("rainbow"));
     if effect == "off" { return vec![None; 9]; }
@@ -1217,7 +1230,11 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
         _ => 340.0, // Drop: kräftiges Pink/Rot
     }).unwrap_or(song_hue);
     let gain = match sensitivity { 1 => 0.72, 3 => 1.55, _ => 1.0 };
-    let energy = (0.20 + (level * gain).sqrt() * 3.0).clamp(0.20, 1.0);
+    let energy = if use_rest_color {
+        (0.52 + (level * gain).sqrt() * 2.4).clamp(0.52, 1.0)
+    } else {
+        (0.20 + (level * gain).sqrt() * 3.0).clamp(0.20, 1.0)
+    };
     let beat = (beat * gain).clamp(0.0, 1.0);
     (0..9).map(|i| {
         let user_color = leds["colors"][i].as_array().map(|c| [
@@ -1258,7 +1275,7 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
             }
             _ => (hsv(palette_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
         };
-        let rgb = if auto_colors {
+        let rgb = if use_rest_color { rest_color } else if auto_colors {
             if matches!(effect, "static" | "breathe" | "dim" | "twinkle") {
                 hsv(palette_hue + position * 18.0, 1.0)
             } else { rgb }

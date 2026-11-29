@@ -157,6 +157,9 @@ mod imp {
         averages: [f32; 3],
         last_onsets: [Instant; 3],
         pulse_started: [Option<Instant>; 3],
+        pulse_durations: [f32; 3],
+        onset_armed: [bool; 3],
+        below_threshold_since: [Option<Instant>; 3],
         section_energy: f32,
         previous_section_energy: f32,
         section_baseline: f32,
@@ -175,6 +178,9 @@ mod imp {
                 averages: [0.0; 3],
                 last_onsets: [now - std::time::Duration::from_secs(1); 3],
                 pulse_started: [None; 3],
+                pulse_durations: [0.15, 0.24, 0.16],
+                onset_armed: [true; 3],
+                below_threshold_since: [None; 3],
                 section_energy: 0.0,
                 previous_section_energy: 0.0,
                 section_baseline: 0.0,
@@ -208,21 +214,34 @@ mod imp {
                 let mut pulses = [0.0; 3];
                 for i in 0..3 {
                     let (ratio, floor, cooldown_ms) = match i {
-                        0 => (1.30, 0.004, 135),
-                        1 => (1.24, 0.0045, 175),
+                        0 => (1.30, 0.004, 55),
+                        1 => (1.24, 0.0045, 70),
                         _ => (1.22, 0.012, 145),
                     };
                     let threshold = (self.averages[i] * ratio).max(floor);
-                    if selected[i] > threshold
+                    if selected[i] < threshold * 0.62 {
+                        let since = self.below_threshold_since[i].get_or_insert(now);
+                        if now.duration_since(*since).as_millis() >= 22 {
+                            self.onset_armed[i] = true;
+                        }
+                    } else {
+                        self.below_threshold_since[i] = None;
+                    }
+                    if self.onset_armed[i] && selected[i] > threshold
                         && now.duration_since(self.last_onsets[i]).as_millis() > cooldown_ms
                     {
+                        let interval = now.duration_since(self.last_onsets[i]).as_secs_f32();
+                        let max_duration: f32 = match i { 0 => 0.15, 1 => 0.24, _ => 0.16 };
+                        self.pulse_durations[i] = max_duration.min((interval * 0.45).max(0.07));
                         self.pulse_started[i] = Some(now);
                         self.last_onsets[i] = now;
+                        self.onset_armed[i] = false;
+                        self.below_threshold_since[i] = None;
                     }
                     let average_follow = match i { 0 => 0.045, 1 => 0.06, _ => 0.10 };
                     self.averages[i] = self.averages[i] * (1.0 - average_follow) + selected[i] * average_follow;
                     pulses[i] = self.pulse_started[i]
-                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / match i { 0 => 0.15, 1 => 0.24, _ => 0.16 }).exp())
+                        .map(|at| (1.0 - now.duration_since(at).as_secs_f32() / self.pulse_durations[i]).clamp(0.0, 1.0))
                         .unwrap_or(0.0);
                 }
                 let section_level = bands[1] + bands[2] * 0.75;

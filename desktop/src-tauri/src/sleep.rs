@@ -27,6 +27,9 @@ pub struct Prefs {
     /// Farbe, in die das ganze Board bei einem erkannten Musik-Impuls aufblitzt.
     #[serde(default = "default_music_flash_color")]
     pub music_flash_color: [u8; 3],
+    /// Farbe, die bei Kick/Bass zwischen den Beats leuchtet.
+    #[serde(default = "default_music_rest_color")]
+    pub music_rest_color: [u8; 3],
 }
 
 fn yes() -> bool {
@@ -38,10 +41,11 @@ fn fifteen() -> u32 {
 fn bass_source() -> String { "bass".into() }
 fn normal_sensitivity() -> u8 { 2 }
 fn default_music_flash_color() -> [u8; 3] { [255, 255, 255] }
+fn default_music_rest_color() -> [u8; 3] { [0, 145, 255] }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source(), music_auto_colors: true, music_sensitivity: normal_sensitivity(), music_mixer: false, music_flash_color: default_music_flash_color() }
+        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source(), music_auto_colors: true, music_sensitivity: normal_sensitivity(), music_mixer: false, music_flash_color: default_music_flash_color(), music_rest_color: default_music_rest_color() }
     }
 }
 
