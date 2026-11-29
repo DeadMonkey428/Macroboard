@@ -24,6 +24,9 @@ pub struct Prefs {
     /// Erkennt grobe Songabschnitte und wechselt passend den Board-Effekt.
     #[serde(default)]
     pub music_mixer: bool,
+    /// Farbe, in die das ganze Board bei einem erkannten Musik-Impuls aufblitzt.
+    #[serde(default = "default_music_flash_color")]
+    pub music_flash_color: [u8; 3],
 }
 
 fn yes() -> bool {
@@ -34,10 +37,11 @@ fn fifteen() -> u32 {
 }
 fn bass_source() -> String { "bass".into() }
 fn normal_sensitivity() -> u8 { 2 }
+fn default_music_flash_color() -> [u8; 3] { [255, 255, 255] }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source(), music_auto_colors: true, music_sensitivity: normal_sensitivity(), music_mixer: false }
+        Prefs { sleep_lock: true, idle_min: 15, music_leds: false, music_source: bass_source(), music_auto_colors: true, music_sensitivity: normal_sensitivity(), music_mixer: false, music_flash_color: default_music_flash_color() }
     }
 }
 

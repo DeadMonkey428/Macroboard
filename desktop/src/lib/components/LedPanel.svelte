@@ -110,6 +110,11 @@
             <option value="1">Niedrig</option><option value="2">Normal</option><option value="3">Hoch</option>
           </select>
         </div>
+        <div class="music-row">
+          <label for="music-flash-color">Beat-Farbe</label>
+          <input id="music-flash-color" type="color" value={hex($appState.prefs.music_flash_color)}
+            onchange={(e) => invoke("set_music_flash_color", { color: rgb(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))} />
+        </div>
         <div class="music-preview" aria-label="Live-Vorschau der Musikreaktion">
           <div class="music-preview-label">Live-Vorschau · {EFFECTS.find((e) => e[0] === previewStyleNow)?.[1] ?? ""}{$appState.prefs.music_mixer ? ` · ${mixerSection}` : ""}</div>
           <div class="music-preview-board">
@@ -201,6 +206,7 @@
   .mk { color: #0b0b0b; text-shadow: 0 0 2px rgba(255, 255, 255, 0.6); }
   .music-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
   .music-row select { min-width: 112px; padding: 6px 28px 6px 10px; color: var(--text); background-color: var(--surface); border: 1px solid var(--border); border-radius: 999px; font: inherit; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%239b9b9b' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
+  .music-row input[type="color"] { width: 44px; height: 28px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
   .music-preview { display: grid; grid-template-columns: 1fr 74px; align-items: center; gap: 8px 12px; }
   .music-preview-label { font-size: 12px; color: var(--text-dim); }
   .music-preview-board { grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-columns: repeat(3, 18px); gap: 4px; padding: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }

@@ -997,6 +997,17 @@ impl Shared {
         Ok(())
     }
 
+    pub fn set_music_flash_color(&self, app: &AppHandle, color: [u8; 3]) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_flash_color = color;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
     pub fn set_music_mixer(&self, app: &AppHandle, on: bool) -> Result<(), String> {
         let mut prefs = self.snapshot().prefs;
         prefs.music_mixer = on;
@@ -1093,7 +1104,7 @@ impl Shared {
                 s.music_mixer_effect = mixer_effect.map(str::to_owned);
                 let mixer_section = s.prefs.music_mixer.then_some(audio.music_section);
                 let leds = s.config.as_ref().map(|c| &c["leds"]);
-                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, mixer_effect, mixer_section)
+                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, mixer_effect, mixer_section)
             } else {
                 status::status_colors(map, actions, audio, &s.toggles)
             };
@@ -1188,7 +1199,7 @@ fn mixer_effect_for(audio: Audio) -> &'static str {
     }
 }
 
-fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, flash_color: [u8; 3], mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
     use std::hash::{Hash, Hasher};
     let Some(level) = level else { return vec![None; 9] };
     if level < 0.002 && beat < 0.02 { return vec![None; 9]; }
@@ -1258,7 +1269,9 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
             (rgb[2] as f32 * brightness).clamp(0.0, 255.0),
         ] };
         // Beat highlight eases out with the detected bass/melody envelope instead of snapping off.
-        for channel in &mut color { *channel += (255.0 - *channel) * beat; }
+        for (i, channel) in color.iter_mut().enumerate() {
+            *channel += (flash_color[i] as f32 - *channel) * beat;
+        }
         Some([color[0] as u8, color[1] as u8, color[2] as u8])
     }).collect()
 }

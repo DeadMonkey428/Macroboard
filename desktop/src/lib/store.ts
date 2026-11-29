@@ -94,7 +94,7 @@ export interface AppState {
   /** Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (je Slot) */
   toggles: Record<string, boolean>;
   /** Ruhezustand: Einstellungen und ob das Board gerade schläft */
-  prefs: { sleep_lock: boolean; idle_min: number; music_leds: boolean; music_source: "kick" | "bass" | "kick_bass" | "melody"; music_auto_colors: boolean; music_sensitivity: 1 | 2 | 3; music_mixer: boolean };
+  prefs: { sleep_lock: boolean; idle_min: number; music_leds: boolean; music_source: "kick" | "bass" | "kick_bass" | "melody"; music_auto_colors: boolean; music_sensitivity: 1 | 2 | 3; music_mixer: boolean; music_flash_color: [number, number, number] };
   asleep: boolean;
   /** Profil fest eingestellt (Tray): null = automatisch, "" = Standard, sonst Profil-ID */
   profile_pin: string | null;
