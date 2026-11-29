@@ -35,6 +35,8 @@ pub struct State {
     pub fw: Option<String>,
     /// (Effekt-Uhr des Boards in ms, Unix-ms beim Empfang) – für die Vorschau im Gleichtakt
     pub time_ms_at: Option<(u64, u64)>,
+    /// Gerade aktiver Mixer-Effekt (für Status und Vorschau in der Oberfläche).
+    pub music_mixer_effect: Option<String>,
     pub config: Option<Value>,
     pub actions: Actions,
     pub dirty: bool,
@@ -1082,16 +1084,16 @@ impl Shared {
                 let bands = audio.music_bands;
                 // Melody uses the mid band only; high frequencies often contain hi-hats and made it noisy.
                 let (level, beat) = bands.map(|b| match s.prefs.music_source.as_str() {
-                    "kick" => (b[0] * 1.15, audio.kick_beat * 1.1),
-                    "kick_bass" => (b[0].max(b[1] * 1.35), audio.kick_beat * 1.2),
+                    "kick" => (b[0] * 1.8, audio.kick_beat * 1.5),
+                    "kick_bass" => ((b[0] * 1.8).max(b[1] * 1.7), audio.kick_beat * 1.5),
                     "melody" => (b[2], audio.melody_beat),
-                    _ => (b[1] * 1.4, audio.bass_beat * 1.3),
+                    _ => (b[1] * 1.7, audio.bass_beat * 1.5),
                 }).unwrap_or((0.0, 0.0));
+                let mixer_effect = s.prefs.music_mixer.then(|| mixer_effect_for(audio));
+                s.music_mixer_effect = mixer_effect.map(str::to_owned);
+                let mixer_section = s.prefs.music_mixer.then_some(audio.music_section);
                 let leds = s.config.as_ref().map(|c| &c["leds"]);
-                let mixer_effect = if s.prefs.music_mixer {
-                    Some(match audio.music_section { 0 => "breathe", 2 => "plasma", 3 => "comet", _ => "wave" })
-                } else { None };
-                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, mixer_effect)
+                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, mixer_effect, mixer_section)
             } else {
                 status::status_colors(map, actions, audio, &s.toggles)
             };
@@ -1163,10 +1165,33 @@ impl Shared {
 }
 
 /// Combines the selected board effect with one selected audio source.
-fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, mixer_effect: Option<&str>) -> Vec<Option<[u8; 3]>> {
+fn mixer_effect_for(audio: Audio) -> &'static str {
+    let bands = audio.music_bands.unwrap_or([0.0; 4]);
+    let low = bands[0] + bands[1];
+    let mid = bands[2];
+    let high = bands[3];
+    if audio.kick_beat > 0.32 { return "comet"; }
+    if audio.bass_beat > 0.32 { return "wave"; }
+    if audio.melody_beat > 0.32 { return "plasma"; }
+    match audio.music_section {
+        0 if high > 0.006 => "twinkle",
+        0 if low < 0.004 => "dim",
+        0 => "breathe",
+        2 if mid >= low * 0.55 => "plasma",
+        2 => "rainbow",
+        3 if high > mid => "twinkle",
+        3 => "spectrum",
+        _ if high > mid * 0.90 => "twinkle",
+        _ if mid > low * 0.55 => "spectrum",
+        _ if low > 0.004 => "wave",
+        _ => "rainbow",
+    }
+}
+
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
     use std::hash::{Hash, Hasher};
     let Some(level) = level else { return vec![None; 9] };
-    if level < 0.008 { return vec![None; 9]; }
+    if level < 0.002 && beat < 0.02 { return vec![None; 9]; }
     let Some(leds) = leds else { return vec![None; 9] };
     let effect = mixer_effect.unwrap_or_else(|| leds["effect"].as_str().unwrap_or("rainbow"));
     if effect == "off" { return vec![None; 9]; }
@@ -1174,8 +1199,14 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     song.map(|(title, artist)| { title.hash(&mut hash); artist.hash(&mut hash); });
     let song_hue = (hash.finish() % 360) as f32;
+    let palette_hue = mixer_section.map(|section| match section {
+        0 => 220.0, // ruhige Stellen: kühles Blau
+        1 => 42.0,  // Beat: warmes Gold
+        2 => 275.0, // Aufbau: Violett
+        _ => 340.0, // Drop: kräftiges Pink/Rot
+    }).unwrap_or(song_hue);
     let gain = match sensitivity { 1 => 0.72, 3 => 1.55, _ => 1.0 };
-    let energy = (0.10 + (level * gain).sqrt() * 2.0).clamp(0.10, 1.0);
+    let energy = (0.20 + (level * gain).sqrt() * 3.0).clamp(0.20, 1.0);
     let beat = (beat * gain).clamp(0.0, 1.0);
     (0..9).map(|i| {
         let user_color = leds["colors"][i].as_array().map(|c| [
@@ -1185,6 +1216,7 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
         ]).unwrap_or([255; 3]);
         let position = i as f32;
         let t = elapsed_ms as f32 / 1000.0;
+        let mut cut_out = false;
         let (rgb, brightness) = match effect {
             "static" => (user_color, energy),
             "breathe" => {
@@ -1193,32 +1225,40 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
             }
             "dim" => (user_color, energy * 0.28),
             "twinkle" => {
-                let sparkle = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.2 + position * 1.7).sin());
+                let sparkle = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.0 + position * 1.7).sin());
+                cut_out = sparkle < 0.32;
                 (user_color, energy * sparkle)
             }
             "comet" => {
                 let head = (elapsed_ms as f32 * speed / 180.0) % 9.0;
                 let distance = (head - position).rem_euclid(9.0);
-                let trail = (1.0 - distance / 5.0).max(0.08);
-                (hsv(song_hue + position * 8.0, energy * trail), 1.0)
+                let trail = (1.0 - distance / 4.5).max(0.0);
+                cut_out = trail < 0.08;
+                (hsv(palette_hue + position * 8.0, energy), trail)
             }
-            "spectrum" => (hsv(song_hue + t * speed * 48.0, energy), 1.0),
-            "wave" => (hsv(song_hue + position * 28.0 + t * speed * 25.0, energy), 1.0),
-            "plasma" => (hsv(song_hue + position * 24.0 + (t * speed + position).sin() * 38.0, energy), 1.0),
-            _ => (hsv(song_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
+            "spectrum" => (hsv(palette_hue + t * speed * 48.0, energy), 1.0),
+            "wave" => {
+                let wave = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.0 + position * 0.8).sin());
+                (hsv(palette_hue + position * 28.0 + t * speed * 25.0, energy), wave)
+            }
+            "plasma" => {
+                let plasma = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed + position * 1.2).sin());
+                (hsv(palette_hue + position * 24.0 + (t * speed + position).sin() * 38.0, energy), plasma)
+            }
+            _ => (hsv(palette_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
         };
         let rgb = if auto_colors {
             if matches!(effect, "static" | "breathe" | "dim" | "twinkle") {
-                hsv(song_hue + position * 18.0, 1.0)
+                hsv(palette_hue + position * 18.0, 1.0)
             } else { rgb }
         } else { user_color };
-        let mut color = [
+        let mut color = if cut_out { [0.0; 3] } else { [
             (rgb[0] as f32 * brightness).clamp(0.0, 255.0),
             (rgb[1] as f32 * brightness).clamp(0.0, 255.0),
             (rgb[2] as f32 * brightness).clamp(0.0, 255.0),
-        ];
+        ] };
         // Beat highlight eases out with the detected bass/melody envelope instead of snapping off.
-        for channel in &mut color { *channel += (255.0 - *channel) * beat * 0.38; }
+        for channel in &mut color { *channel += (255.0 - *channel) * beat; }
         Some([color[0] as u8, color[1] as u8, color[2] as u8])
     }).collect()
 }

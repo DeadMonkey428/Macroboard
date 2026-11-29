@@ -158,6 +158,7 @@ mod imp {
         last_onsets: [Instant; 3],
         pulse_started: [Option<Instant>; 3],
         section_energy: f32,
+        previous_section_energy: f32,
         section_baseline: f32,
         section: u8,
         section_since: Instant,
@@ -175,6 +176,7 @@ mod imp {
                 last_onsets: [now - std::time::Duration::from_secs(1); 3],
                 pulse_started: [None; 3],
                 section_energy: 0.0,
+                previous_section_energy: 0.0,
                 section_baseline: 0.0,
                 section: 0,
                 section_since: now,
@@ -201,12 +203,13 @@ mod imp {
                 }
                 let bands = self.smoothed;
                 // Kick, full bass, and pitched midrange are detected independently.
-                let selected = [bands[0], bands[1], bands[2]];
+                // Onsets use the unsmoothed low-frequency frame so short kick transients survive the envelope smoothing.
+                let selected = [raw[0], raw[1], bands[2]];
                 let mut pulses = [0.0; 3];
                 for i in 0..3 {
                     let (ratio, floor, cooldown_ms) = match i {
-                        0 => (1.60, 0.014, 110),
-                        1 => (1.32, 0.015, 180),
+                        0 => (1.30, 0.004, 135),
+                        1 => (1.24, 0.0045, 175),
                         _ => (1.22, 0.012, 145),
                     };
                     let threshold = (self.averages[i] * ratio).max(floor);
@@ -216,23 +219,25 @@ mod imp {
                         self.pulse_started[i] = Some(now);
                         self.last_onsets[i] = now;
                     }
-                    let average_follow = if i == 2 { 0.10 } else { 0.06 };
+                    let average_follow = match i { 0 => 0.045, 1 => 0.06, _ => 0.10 };
                     self.averages[i] = self.averages[i] * (1.0 - average_follow) + selected[i] * average_follow;
                     pulses[i] = self.pulse_started[i]
-                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / match i { 0 => 0.11, 1 => 0.20, _ => 0.16 }).exp())
+                        .map(|at| (-(now.duration_since(at).as_secs_f32()) / match i { 0 => 0.15, 1 => 0.24, _ => 0.16 }).exp())
                         .unwrap_or(0.0);
                 }
                 let section_level = bands[1] + bands[2] * 0.75;
+                self.previous_section_energy = self.section_energy;
                 self.section_energy = self.section_energy * 0.82 + section_level * 0.18;
                 self.section_baseline = self.section_baseline * 0.99 + self.section_energy * 0.01;
-                if pulses[0] > 0.78 && self.section_energy > (self.section_baseline * 1.25).max(0.035) {
-                    self.drop_until = Some(now + std::time::Duration::from_millis(550));
+                if pulses[0] > 0.58 && self.section_energy > (self.section_baseline * 1.10).max(0.008) {
+                    self.drop_until = Some(now + std::time::Duration::from_millis(420));
                 }
                 let next_section = if self.drop_until.is_some_and(|until| now < until) { 3 }
-                    else if self.section_energy < 0.025 { 0 }
-                    else if self.section_energy > self.section_baseline * 1.18 { 2 }
+                    else if self.section_energy < 0.004 { 0 }
+                    else if self.section_energy > self.section_baseline * 1.10
+                        && self.section_energy - self.previous_section_energy > 0.0007 { 2 }
                     else { 1 };
-                if next_section != self.section && now.duration_since(self.section_since).as_millis() >= 650 {
+                if next_section != self.section && now.duration_since(self.section_since).as_millis() >= 280 {
                     self.section = next_section;
                     self.section_since = now;
                 }

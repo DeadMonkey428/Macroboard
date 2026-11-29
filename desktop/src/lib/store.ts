@@ -63,6 +63,7 @@ export interface AppState {
   port: string | null;
   fw: string | null;
   time_ms_at: [number, number] | null;
+  music_mixer_effect: string | null;
   config: Config | null;
   actions: { keys: Record<string, Action> };
   dirty: boolean;
