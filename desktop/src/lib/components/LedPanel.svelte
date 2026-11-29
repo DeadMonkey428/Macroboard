@@ -52,17 +52,31 @@
     0: "breathe", 1: "wave", 2: "plasma", 3: "comet",
   } as Record<number, string>)[$appState?.audio?.music_section ?? 0]);
   const shownEffect = $derived($appState?.prefs?.music_leds && $appState.prefs.music_mixer ? musicMixerEffect : leds?.effect);
+  let previewEffect = $state<Leds["effect"] | null>(null);
   async function musicPreset(source: "kick" | "kick_bass" | "melody", sensitivity: 1 | 2 | 3, effect: string) {
+    previewEffect = effect as Leds["effect"];
     try {
       await invoke("set_music_source", { source });
       await invoke("set_music_sensitivity", { sensitivity });
       await invoke("set_music_auto_colors", { on: true });
     } catch (err) { lastError.set(String(err)); }
-    updateConfig((c) => (c.leds.effect = effect as Leds["effect"]));
   }
   const musicLedColor = (i: number) => {
-    const color = $appState?.status_leds?.[i];
-    return color ? `rgb(${color[0]} ${color[1]} ${color[2]})` : "var(--panel)";
+    const color = $appState?.status_leds?.[i] ?? leds?.colors[i];
+    if (!color) return "var(--panel)";
+    const style = previewEffect ?? shownEffect;
+    const t = Date.now() / 1000, speed = leds?.speed ?? 5;
+    let factor = 1;
+    if (style === "comet") {
+      const head = (Date.now() * speed / 180) % 9;
+      const distance = (head - i + 9) % 9;
+      factor = Math.max(0.06, 1 - distance / 5);
+    } else if (style === "wave") factor = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * speed * 2 + i * 0.8));
+    else if (style === "plasma") factor = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * speed + i * 1.2));
+    else if (style === "breathe") factor = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * speed));
+    else if (style === "dim") factor = 0.28;
+    else if (style === "twinkle") factor = 0.2 + 0.8 * (0.5 + 0.5 * Math.sin(t * speed * 2 + i * 1.7));
+    return `rgb(${Math.round(color[0] * factor)} ${Math.round(color[1] * factor)} ${Math.round(color[2] * factor)})`;
   };
 
   // Einstellungen je Effekt (Firmware 0.12): Name, Anzeige des Werts
@@ -120,7 +134,7 @@
           </select>
         </div>
         <div class="music-preview" aria-label="Live-Vorschau der Musikreaktion">
-          <div class="music-preview-label">Live-Vorschau{$appState.prefs.music_mixer ? ` · ${mixerSection}` : ""}</div>
+          <div class="music-preview-label">Live-Vorschau · {EFFECTS.find((e) => e[0] === (previewEffect ?? shownEffect))?.[1] ?? ""}{$appState.prefs.music_mixer ? ` · ${mixerSection}` : ""}</div>
           <div class="music-preview-board">
             {#each Array.from({ length: 9 }, (_, i) => i) as i}
               <span style="background: {musicLedColor(i)}"></span>
