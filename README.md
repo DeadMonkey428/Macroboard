@@ -10,6 +10,46 @@ Makro-Tastatur mit 9 Tasten, 9 RGB-LEDs und optionalen OLEDs auf Basis eines Ras
 | `docs/protocol.md` | Protokoll zwischen App und Board (v10) |
 | `pcb/` | Platinen-Renderings |
 
+## Desktop-App bauen (Windows)
+
+### Voraussetzungen
+
+| Werkzeug | Installieren | Getestet mit |
+|---|---|---|
+| Visual Studio Build Tools mit „Desktopentwicklung mit C++“ | `winget install Microsoft.VisualStudio.2022.BuildTools` (im Installer den C++-Workload wählen) | 2022 |
+| Rust (stable, MSVC) | `winget install Rustlang.Rustup` | 1.100 |
+| Node.js ≥ 20 | `winget install OpenJS.NodeJS.LTS` | 24 |
+| WebView2 | in Windows 11 enthalten | |
+| Python 3 (nur für Tests und `tools/`) | `winget install Python.Python.3.13`, dann `pip install pytest pyserial` | 3.14 |
+
+Nach dem Installieren ein neues Terminal öffnen, damit `cargo` und `npm` gefunden werden.
+
+### Installer bauen
+
+```
+git clone https://github.com/DeadMonkey428/Macroboard.git
+cd Macroboard/desktop
+npm ci
+npm run tauri build
+```
+
+Der erste Build dauert einige Minuten. Danach liegen zwei Installer bereit – einer reicht:
+
+- `desktop/src-tauri/target/release/bundle/nsis/MacroBoard_<Version>_x64-setup.exe` (empfohlen)
+- `desktop/src-tauri/target/release/bundle/msi/MacroBoard_<Version>_x64_en-US.msi`
+
+Die Firmware aus `firmware/` wird in den Installer gepackt; die App bietet sie unter **Optionen → Board** zum Aufspielen an.
+
+### Entwickeln
+
+```
+cd desktop
+npm ci
+npm run tauri dev
+```
+
+Startet die App mit Live-Neuladen der Oberfläche. Das ist ein Debug-Build: er braucht deutlich mehr Speicher und CPU als die installierte App. Mehr zum Aufbau in [`desktop/README.md`](desktop/README.md).
+
 ## Firmware aufspielen
 
 1. Pico mit gedrückter BOOTSEL-Taste einstecken → Laufwerk `RPI-RP2`.
@@ -18,7 +58,7 @@ Makro-Tastatur mit 9 Tasten, 9 RGB-LEDs und optionalen OLEDs auf Basis eines Ras
 4. Board einmal ab- und anstecken (aktiviert den Datenkanal aus `boot.py`).
 5. Prüfen: `python tools/check_protocol.py` → `0 Fehler`.
 
-Danach geht jedes Update aus der App: **⚙ Einstellungen → „⬆ Firmware aktualisieren“**. Das Board startet danach selbst neu; **grüne** LEDs = Update ok, **rote** = Fehler (alte Firmware läuft weiter).
+Danach geht jedes Update aus der App: **Optionen → Board → „Firmware aktualisieren“**. Das Board startet danach selbst neu; **grüne** LEDs = Update ok, **rote** = Fehler (alte Firmware läuft weiter).
 
 ### Update-Modus (Notfall)
 
@@ -26,7 +66,7 @@ Läuft die Firmware nicht mehr: Board abstecken, **Taste 1 halten** und einsteck
 
 ### OLED-Plätze
 
-Welche Tasten ein Display haben, steht in `settings.toml` (`MACROBOARD_OLEDS = "1,2,3,4,5"`, Tastennummern 1–9) und lässt sich in der App unter ⚙ Einstellungen setzen. **Nur bestückte Plätze eintragen:** einen leeren Kanal am Multiplexer (TCA9548A) anzusprechen legt alle Displays daran bis zum Abstecken lahm. Die Firmware läuft dann ohne diese Displays weiter.
+Welche Tasten ein Display haben, steht in `settings.toml` (`MACROBOARD_OLEDS = "1,2,3,4,5"`, Tastennummern 1–9) und lässt sich in der App unter Optionen → OLED-Displays setzen. **Nur bestückte Plätze eintragen:** einen leeren Kanal am Multiplexer (TCA9548A) anzusprechen legt alle Displays daran bis zum Abstecken lahm. Die Firmware läuft dann ohne diese Displays weiter.
 
 Taste 9 (U10) hängt direkt am I²C-Bus, nicht am Multiplexer. Mit derselben Adresse `0x3C` wie die Mux-Displays empfängt U10 auch alles, was an ein Mux-Display geht (der gewählte Kanal ist mit dem Hauptbus verbunden) – es zeigt dann deren Bilder mit. Abhilfe in Hardware: U10 per Adress-Lötbrücke auf `0x3D` stellen; in `main.py` beim Anlegen des Displays für Taste 9 (`key == 8`) dann `addr=0x3D` verwenden.
 
@@ -34,5 +74,5 @@ Taste 9 (U10) hängt direkt am I²C-Bus, nicht am Multiplexer. Mit derselben Adr
 
 ```
 python -m pytest firmware tools -q
-cd desktop && npm test && cd src-tauri && cargo test
+cd desktop && npm test && npm run check && cd src-tauri && cargo test
 ```
