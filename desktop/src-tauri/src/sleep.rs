@@ -18,8 +18,8 @@ pub struct Prefs {
     /// Musikmodus erstellt eine passende Farbpalette statt der eingestellten LED-Farben.
     #[serde(default = "yes")]
     pub music_auto_colors: bool,
-    /// Musikreaktion: 1 = sanft, 2 = normal, 3 = stark.
-    #[serde(default = "normal_sensitivity")]
+    /// Musikempfindlichkeit in Prozent (10 = nur laute Signale, 100 = reagiert auf leise Signale).
+    #[serde(default = "normal_sensitivity", deserialize_with = "deserialize_sensitivity")]
     pub music_sensitivity: u8,
     /// Erkennt grobe Songabschnitte und wechselt passend den Board-Effekt.
     #[serde(default)]
@@ -39,7 +39,12 @@ fn fifteen() -> u32 {
     15
 }
 fn bass_source() -> String { "bass".into() }
-fn normal_sensitivity() -> u8 { 2 }
+fn normal_sensitivity() -> u8 { 55 }
+fn deserialize_sensitivity<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where D: serde::Deserializer<'de> {
+    let value = <u8 as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(match value { 1 => 30, 2 => 55, 3 => 80, value => value.clamp(10, 100) })
+}
 fn default_music_flash_color() -> [u8; 3] { [255, 255, 255] }
 fn default_music_rest_color() -> [u8; 3] { [0, 145, 255] }
 

@@ -5,6 +5,16 @@
   import { FX, fxValue, migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
 
   let { index, onselect }: { index: number; onselect: (i: number) => void } = $props();
+  let sensitivityDraft = $state<number | null>(null);
+  const sensitivity = $derived(sensitivityDraft ?? $appState?.prefs?.music_sensitivity ?? 55);
+  function saveSensitivity() {
+    if (sensitivityDraft === null) return;
+    const value = sensitivityDraft;
+    invoke("set_music_sensitivity", { sensitivity: value }).then(
+      () => (sensitivityDraft = null),
+      (err) => { sensitivityDraft = null; lastError.set(String(err)); },
+    );
+  }
 
   // [Schlüssel, Name, nutzt Tempo, nutzt Tastenfarben]
   const EFFECTS = [
@@ -42,8 +52,9 @@
     const level = $appState?.prefs?.music_source === "kick" ? bands[0]
       : $appState?.prefs?.music_source === "bass" ? bands[1]
       : $appState?.prefs?.music_source === "kick_bass" ? Math.max(bands[0], bands[1]) : bands[2];
-    const sensitivity = $appState?.prefs?.music_sensitivity ?? 2;
-    return Math.max(0, Math.min(1, level * (sensitivity === 1 ? 0.72 : sensitivity === 3 ? 1.55 : 1)));
+    const amount = (sensitivity - 10) / 90;
+    const threshold = 0.001 + (1 - amount) ** 2 * 0.014;
+    return Math.max(0, Math.min(1, (level - threshold) / Math.max(0.005, 0.04 - threshold)));
   });
   const mixerSection = $derived(({
     0: "Ruhig", 1: "Beat", 2: "Aufbau", 3: "Drop",
@@ -103,12 +114,11 @@
             onchange={(e) => invoke("set_music_mixer", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
           Mixer
         </label>
-        <div class="music-row">
-          <label for="music-sensitivity">Empfindlichkeit</label>
-          <select id="music-sensitivity" value={$appState.prefs.music_sensitivity}
-            onchange={(e) => invoke("set_music_sensitivity", { sensitivity: Number(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))}>
-            <option value="1">Niedrig</option><option value="2">Normal</option><option value="3">Hoch</option>
-          </select>
+        <div class="music-sensitivity">
+          <div class="music-row"><label for="music-sensitivity">Empfindlichkeit</label><output>{sensitivity} %</output></div>
+          <input id="music-sensitivity" class="sensitivity-slider" type="range" min="10" max="100" step="1"
+            value={sensitivity} oninput={(e) => (sensitivityDraft = Number(e.currentTarget.value))} onchange={saveSensitivity} />
+          <div class="sensitivity-scale"><span>Nur laut</span><span>Reagiert schnell</span></div>
         </div>
         <div class="music-row">
           <label for="music-flash-color">Beat-Farbe</label>
@@ -210,7 +220,10 @@
   .off { opacity: 0.45; }
   .mk { color: #0b0b0b; text-shadow: 0 0 2px rgba(255, 255, 255, 0.6); }
   .music-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
-  .music-row select { min-width: 112px; padding: 6px 28px 6px 10px; color: var(--text); background-color: var(--surface); border: 1px solid var(--border); border-radius: 999px; font: inherit; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%239b9b9b' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
+  .music-sensitivity { display: grid; gap: 5px; }
+  .music-sensitivity output { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 700; }
+  .sensitivity-slider { width: 100%; accent-color: var(--accent); }
+  .sensitivity-scale { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 10px; }
   .music-row input[type="color"] { width: 44px; height: 28px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
   .music-preview { display: grid; grid-template-columns: 1fr 74px; align-items: center; gap: 8px 12px; }
   .music-preview-label { font-size: 12px; color: var(--text-dim); }

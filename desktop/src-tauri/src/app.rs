@@ -986,7 +986,7 @@ impl Shared {
     }
 
     pub fn set_music_sensitivity(&self, app: &AppHandle, sensitivity: u8) -> Result<(), String> {
-        if !(1..=3).contains(&sensitivity) { return Err("Pegel muss zwischen 1 und 3 liegen".into()); }
+        if !(10..=100).contains(&sensitivity) { return Err("Empfindlichkeit muss zwischen 10 und 100 Prozent liegen".into()); }
         let mut prefs = self.snapshot().prefs;
         prefs.music_sensitivity = sensitivity;
         crate::sleep::save(&self.prefs_path, &prefs)?;
@@ -1230,13 +1230,15 @@ fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Optio
         2 => 275.0, // Aufbau: Violett
         _ => 340.0, // Drop: kräftiges Pink/Rot
     }).unwrap_or(song_hue);
-    let gain = match sensitivity { 1 => 0.72, 3 => 1.55, _ => 1.0 };
+    let sensitivity = (sensitivity.clamp(10, 100) - 10) as f32 / 90.0;
+    let threshold = 0.001 + (1.0 - sensitivity).powi(2) * 0.014;
+    let response = ((level - threshold) / (0.04 - threshold).max(0.005)).clamp(0.0, 1.0);
     let energy = if use_rest_color {
-        (0.52 + (level * gain).sqrt() * 2.4).clamp(0.52, 1.0)
+        0.12 + response.sqrt() * 0.48
     } else {
-        (0.20 + (level * gain).sqrt() * 3.0).clamp(0.20, 1.0)
+        0.06 + response.sqrt() * 0.94
     };
-    let beat = (beat * gain).clamp(0.0, 1.0);
+    let beat = (beat * (0.5 + sensitivity * 4.0)).clamp(0.0, 1.0);
     (0..9).map(|i| {
         let user_color = leds["colors"][i].as_array().map(|c| [
             c.first().and_then(Value::as_u64).unwrap_or(255) as u8,
