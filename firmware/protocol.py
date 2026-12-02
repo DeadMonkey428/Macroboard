@@ -7,7 +7,7 @@ from leds import FX
 KEY_COUNT = 9
 MAX_LINE = 4096
 NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
-HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.13", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.14", "keys": 9}
 
 
 class Mode:

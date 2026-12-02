@@ -35,6 +35,8 @@ pub struct State {
     pub fw: Option<String>,
     /// (Effekt-Uhr des Boards in ms, Unix-ms beim Empfang) – für die Vorschau im Gleichtakt
     pub time_ms_at: Option<(u64, u64)>,
+    /// Gerade aktiver Mixer-Effekt (für Status und Vorschau in der Oberfläche).
+    pub music_mixer_effect: Option<String>,
     pub config: Option<Value>,
     pub actions: Actions,
     pub dirty: bool,
@@ -134,8 +136,10 @@ impl Shared {
         let profiles = keymap::load(&profiles_path);
         let prefs_path = actions_path.with_file_name("prefs.json");
         let prefs = crate::sleep::load(&prefs_path);
+        let audio = AudioMonitor::start();
+        let audio_error = if prefs.music_leds { audio.set_music_capture(true).err() } else { None };
         Arc::new(Shared {
-            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, ..Default::default() }),
+            state: Mutex::new(State { connection: "searching".into(), actions, oled_custom, oled_live, sounds, profiles, prefs, last_error: audio_error, ..Default::default() }),
             prefs_path,
             tray_sig: Mutex::new(String::new()),
             sleep_sent: Mutex::new(None),
@@ -149,7 +153,7 @@ impl Shared {
             sounds_dir: actions_path.with_file_name("sounds"),
             sounds_path,
             player: SoundPlayer::start(),
-            audio: AudioMonitor::start(),
+            audio,
             status_sent: Mutex::new(None),
             autosave: Mutex::new(Autosave::new()),
             requests: Mutex::new(None),
@@ -941,6 +945,93 @@ impl Shared {
         Ok(())
     }
 
+    pub fn set_music_leds(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let old_prefs = self.snapshot().prefs;
+        let mut prefs = old_prefs.clone();
+        prefs.music_leds = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        if let Err(error) = self.audio.set_music_capture(on) {
+            let _ = crate::sleep::save(&self.prefs_path, &old_prefs);
+            return Err(error);
+        }
+        self.state.lock().unwrap().prefs = prefs;
+        self.now_playing.want(on || self.snapshot().oled_live.values().any(|w| *w == Widget::Song));
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_source(&self, app: &AppHandle, source: String) -> Result<(), String> {
+        if !matches!(source.as_str(), "kick" | "bass" | "kick_bass" | "melody") { return Err("Unbekannte Musikquelle".into()); }
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_source = source;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_auto_colors(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_auto_colors = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_sensitivity(&self, app: &AppHandle, sensitivity: u8) -> Result<(), String> {
+        if !(10..=100).contains(&sensitivity) { return Err("Empfindlichkeit muss zwischen 10 und 100 Prozent liegen".into()); }
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_sensitivity = sensitivity;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_flash_color(&self, app: &AppHandle, color: [u8; 3]) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_flash_color = color;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_rest_color(&self, app: &AppHandle, color: [u8; 3]) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_rest_color = color;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+    pub fn set_music_mixer(&self, app: &AppHandle, on: bool) -> Result<(), String> {
+        let mut prefs = self.snapshot().prefs;
+        prefs.music_mixer = on;
+        crate::sleep::save(&self.prefs_path, &prefs)?;
+        self.state.lock().unwrap().prefs = prefs;
+        self.status_sent.lock().unwrap().take();
+        self.sync_status(app);
+        self.emit_state(app);
+        Ok(())
+    }
+
+
+
     /// Umschalt-Taste mit Tasten-Kombination: gemerkten Zustand umdrehen (auch per Knopf in der Oberfläche).
     pub fn flip_toggle(&self, app: &AppHandle, slot: &str) {
         {
@@ -1010,7 +1101,27 @@ impl Shared {
         let (colors, changed, send) = {
             let mut s = self.state.lock().unwrap();
             let (map, actions) = s.active_map();
-            let colors = status::status_colors(map, actions, audio, &s.toggles);
+            self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
+            let colors = if s.prefs.music_leds {
+                let bands = audio.music_bands;
+                // Melody uses the mid band only; high frequencies often contain hi-hats and made it noisy.
+                let (level, beat) = bands.map(|b| match s.prefs.music_source.as_str() {
+                    "kick" => (b[0] * 1.8, audio.kick_beat * 1.5),
+                    "kick_bass" => ((b[0] * 1.8).max(b[1] * 1.7), audio.kick_beat * 1.5),
+                    "melody" => (b[2], audio.melody_beat),
+                    _ => (b[1] * 1.7, audio.bass_beat * 1.5),
+                }).unwrap_or((0.0, 0.0));
+                let mixer_effect = s.prefs.music_mixer.then(|| mixer_effect_for(audio));
+                s.music_mixer_effect = mixer_effect.map(str::to_owned);
+                let mixer_section = s.prefs.music_mixer.then_some(audio.music_section);
+                let leds = s.config.as_ref().map(|c| &c["leds"]);
+                let use_rest_color = audio.kickroll_active
+                    && matches!(s.prefs.music_source.as_str(), "kick" | "bass" | "kick_bass");
+                let signal_active = bands.is_some_and(|b| b.iter().any(|v| *v > 0.002));
+                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, s.prefs.music_rest_color, use_rest_color, signal_active, mixer_effect, mixer_section)
+            } else {
+                status::status_colors(map, actions, audio, &s.toggles)
+            };
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
             s.status_leds = colors.clone();
@@ -1076,4 +1187,122 @@ impl Shared {
             }
         }
     }
+}
+
+/// Combines the selected board effect with one selected audio source.
+fn mixer_effect_for(audio: Audio) -> &'static str {
+    let bands = audio.music_bands.unwrap_or([0.0; 4]);
+    let low = bands[0] + bands[1];
+    let mid = bands[2];
+    let high = bands[3];
+    if audio.kick_beat > 0.32 { return "comet"; }
+    if audio.bass_beat > 0.32 { return "wave"; }
+    if audio.melody_beat > 0.32 { return "plasma"; }
+    match audio.music_section {
+        0 if high > 0.006 => "twinkle",
+        0 if low < 0.004 => "dim",
+        0 => "breathe",
+        2 if mid >= low * 0.55 => "plasma",
+        2 => "rainbow",
+        3 if high > mid => "twinkle",
+        3 => "spectrum",
+        _ if high > mid * 0.90 => "twinkle",
+        _ if mid > low * 0.55 => "spectrum",
+        _ if low > 0.004 => "wave",
+        _ => "rainbow",
+    }
+}
+
+fn music_colors(level: Option<f32>, beat: f32, leds: Option<&Value>, song: Option<&(String, String)>, elapsed_ms: u64, auto_colors: bool, sensitivity: u8, flash_color: [u8; 3], rest_color: [u8; 3], use_rest_color: bool, signal_active: bool, mixer_effect: Option<&str>, mixer_section: Option<u8>) -> Vec<Option<[u8; 3]>> {
+    use std::hash::{Hash, Hasher};
+    let Some(level) = level else { return vec![None; 9] };
+    if !signal_active && beat < 0.02 { return vec![None; 9]; }
+    let Some(leds) = leds else { return vec![None; 9] };
+    let effect = mixer_effect.unwrap_or_else(|| leds["effect"].as_str().unwrap_or("rainbow"));
+    if effect == "off" { return vec![None; 9]; }
+    let speed = leds["speed"].as_f64().unwrap_or(5.0).clamp(1.0, 10.0) as f32;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    song.map(|(title, artist)| { title.hash(&mut hash); artist.hash(&mut hash); });
+    let song_hue = (hash.finish() % 360) as f32;
+    let palette_hue = mixer_section.map(|section| match section {
+        0 => 220.0, // ruhige Stellen: kühles Blau
+        1 => 42.0,  // Beat: warmes Gold
+        2 => 275.0, // Aufbau: Violett
+        _ => 340.0, // Drop: kräftiges Pink/Rot
+    }).unwrap_or(song_hue);
+    let sensitivity = (sensitivity.clamp(10, 100) - 10) as f32 / 90.0;
+    let threshold = 0.001 + (1.0 - sensitivity).powi(2) * 0.014;
+    let response = ((level - threshold) / (0.04 - threshold).max(0.005)).clamp(0.0, 1.0);
+    let energy = if use_rest_color {
+        0.12 + response.sqrt() * 0.48
+    } else {
+        0.06 + response.sqrt() * 0.94
+    };
+    let beat = (beat * (0.5 + sensitivity * 4.0)).clamp(0.0, 1.0);
+    (0..9).map(|i| {
+        let user_color = leds["colors"][i].as_array().map(|c| [
+            c.first().and_then(Value::as_u64).unwrap_or(255) as u8,
+            c.get(1).and_then(Value::as_u64).unwrap_or(255) as u8,
+            c.get(2).and_then(Value::as_u64).unwrap_or(255) as u8,
+        ]).unwrap_or([255; 3]);
+        let position = i as f32;
+        let t = elapsed_ms as f32 / 1000.0;
+        let mut cut_out = false;
+        let (rgb, brightness) = match effect {
+            "static" => (user_color, energy),
+            "breathe" => {
+                let breath = 0.35 + 0.65 * (0.5 + 0.5 * (t * speed * 1.8).sin());
+                (user_color, energy * breath)
+            }
+            "dim" => (user_color, energy * 0.28),
+            "twinkle" => {
+                let sparkle = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.0 + position * 1.7).sin());
+                cut_out = sparkle < 0.32;
+                (user_color, energy * sparkle)
+            }
+            "comet" => {
+                let head = (elapsed_ms as f32 * speed / 180.0) % 9.0;
+                let distance = (head - position).rem_euclid(9.0);
+                let trail = (1.0 - distance / 4.5).max(0.0);
+                cut_out = trail < 0.08;
+                (hsv(palette_hue + position * 8.0, energy), trail)
+            }
+            "spectrum" => (hsv(palette_hue + t * speed * 48.0, energy), 1.0),
+            "wave" => {
+                let wave = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed * 2.0 + position * 0.8).sin());
+                (hsv(palette_hue + position * 28.0 + t * speed * 25.0, energy), wave)
+            }
+            "plasma" => {
+                let plasma = 0.25 + 0.75 * (0.5 + 0.5 * (t * speed + position * 1.2).sin());
+                (hsv(palette_hue + position * 24.0 + (t * speed + position).sin() * 38.0, energy), plasma)
+            }
+            _ => (hsv(palette_hue + position * 40.0 + t * speed * 20.0, energy), 1.0),
+        };
+        let rgb = if use_rest_color { rest_color } else if auto_colors {
+            if matches!(effect, "static" | "breathe" | "dim" | "twinkle") {
+                hsv(palette_hue + position * 18.0, 1.0)
+            } else { rgb }
+        } else { user_color };
+        let mut color = if cut_out { [0.0; 3] } else { [
+            (rgb[0] as f32 * brightness).clamp(0.0, 255.0),
+            (rgb[1] as f32 * brightness).clamp(0.0, 255.0),
+            (rgb[2] as f32 * brightness).clamp(0.0, 255.0),
+        ] };
+        // Beat highlight eases out with the detected bass/melody envelope instead of snapping off.
+        for (i, channel) in color.iter_mut().enumerate() {
+            *channel += (flash_color[i] as f32 - *channel) * beat;
+        }
+        Some([color[0] as u8, color[1] as u8, color[2] as u8])
+    }).collect()
+}
+
+fn hsv(hue: f32, value: f32) -> [u8; 3] {
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let c = 255.0 * value.clamp(0.0, 1.0);
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u8 {
+        0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
+        3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
+    };
+    [r as u8, g as u8, b as u8]
 }

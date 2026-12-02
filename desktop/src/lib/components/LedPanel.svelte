@@ -1,9 +1,20 @@
 <script lang="ts">
   // Reiter „Licht“: Effekt fürs ganze Board · Farbe der gewählten Taste · Effekt beim Drücken.
-  import { appState, updateConfig } from "$lib/store";
+  import { appState, lastError, updateConfig } from "$lib/store";
+  import { invoke } from "@tauri-apps/api/core";
   import { FX, fxValue, migrateLeds, type Leds, type PressEffect, type RGB } from "$lib/leds";
 
   let { index, onselect }: { index: number; onselect: (i: number) => void } = $props();
+  let sensitivityDraft = $state<number | null>(null);
+  const sensitivity = $derived(sensitivityDraft ?? $appState?.prefs?.music_sensitivity ?? 55);
+  function saveSensitivity() {
+    if (sensitivityDraft === null) return;
+    const value = sensitivityDraft;
+    invoke("set_music_sensitivity", { sensitivity: value }).then(
+      () => (sensitivityDraft = null),
+      (err) => { sensitivityDraft = null; lastError.set(String(err)); },
+    );
+  }
 
   // [Schlüssel, Name, nutzt Tempo, nutzt Tastenfarben]
   const EFFECTS = [
@@ -35,6 +46,26 @@
   const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
   const setColor = (h: string) => updateConfig((c) => (c.leds.colors[index] = rgb(h)));
   const pct = (v: number, max: number) => Math.round((v / max) * 100);
+  const musicLevel = $derived.by(() => {
+    const bands = $appState?.audio?.music_bands;
+    if (!bands) return 0;
+    const level = $appState?.prefs?.music_source === "kick" ? bands[0]
+      : $appState?.prefs?.music_source === "bass" ? bands[1]
+      : $appState?.prefs?.music_source === "kick_bass" ? Math.max(bands[0], bands[1]) : bands[2];
+    const amount = (sensitivity - 10) / 90;
+    const threshold = 0.001 + (1 - amount) ** 2 * 0.014;
+    return Math.max(0, Math.min(1, (level - threshold) / Math.max(0.005, 0.04 - threshold)));
+  });
+  const mixerSection = $derived(({
+    0: "Ruhig", 1: "Beat", 2: "Aufbau", 3: "Drop",
+  } as Record<number, string>)[$appState?.audio?.music_section ?? 0]);
+  const musicMixerEffect = $derived($appState?.music_mixer_effect ?? "breathe");
+  const shownEffect = $derived($appState?.prefs?.music_leds && $appState.prefs.music_mixer ? musicMixerEffect : leds?.effect);
+  const previewStyleNow = $derived(shownEffect);
+  const musicLedColor = (i: number) => {
+    const color = $appState?.status_leds?.[i] ?? leds?.colors[i];
+    return color ? `rgb(${color[0]} ${color[1]} ${color[2]})` : "var(--panel)";
+  };
 
   // Einstellungen je Effekt (Firmware 0.12): Name, Anzeige des Werts
   const PARAM: Record<string, [string, (v: number) => string]> = {
@@ -57,10 +88,64 @@
 {#if leds}
   <div class="dock-cols">
     <div class="sec">
-      <div class="sec-h">Effekt · ganzes Board</div>
+      <label class="check">
+        <input type="checkbox" checked={$appState?.prefs?.music_leds ?? false} disabled={($appState?.proto ?? 0) < 7}
+          onchange={(e) => invoke("set_music_leds", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
+        Auf Musik reagieren
+      </label>
+      {#if $appState?.prefs?.music_leds}
+        <div class="seg seg-full" role="group" aria-label="Musikquelle">
+          <button class:is-on={$appState.prefs.music_source === "kick"} aria-pressed={$appState.prefs.music_source === "kick"}
+            onclick={() => invoke("set_music_source", { source: "kick" }).catch((err) => lastError.set(String(err)))}>Kick</button>
+          <button class:is-on={$appState.prefs.music_source === "bass"} aria-pressed={$appState.prefs.music_source === "bass"}
+            onclick={() => invoke("set_music_source", { source: "bass" }).catch((err) => lastError.set(String(err)))}>Bass</button>
+          <button class:is-on={$appState.prefs.music_source === "kick_bass"} aria-pressed={$appState.prefs.music_source === "kick_bass"}
+            onclick={() => invoke("set_music_source", { source: "kick_bass" }).catch((err) => lastError.set(String(err)))}>Kick+Bass</button>
+          <button class:is-on={$appState.prefs.music_source === "melody"} aria-pressed={$appState.prefs.music_source === "melody"}
+            onclick={() => invoke("set_music_source", { source: "melody" }).catch((err) => lastError.set(String(err)))}>Melodie</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" checked={$appState.prefs.music_auto_colors}
+            onchange={(e) => invoke("set_music_auto_colors", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
+          Farben automatisch
+        </label>
+        <label class="check">
+          <input type="checkbox" checked={$appState.prefs.music_mixer}
+            onchange={(e) => invoke("set_music_mixer", { on: e.currentTarget.checked }).catch((err) => lastError.set(String(err)))} />
+          Mixer
+        </label>
+        <div class="music-sensitivity">
+          <div class="music-row"><label for="music-sensitivity">Empfindlichkeit</label><output>{sensitivity} %</output></div>
+          <input id="music-sensitivity" class="sensitivity-slider" type="range" min="10" max="100" step="1"
+            value={sensitivity} oninput={(e) => (sensitivityDraft = Number(e.currentTarget.value))} onchange={saveSensitivity} />
+          <div class="sensitivity-scale"><span>Nur laut</span><span>Reagiert schnell</span></div>
+        </div>
+        <div class="music-row">
+          <label for="music-flash-color">Beat-Farbe</label>
+          <input id="music-flash-color" type="color" value={hex($appState.prefs.music_flash_color)}
+            onchange={(e) => invoke("set_music_flash_color", { color: rgb(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))} />
+        </div>
+        <div class="music-row">
+          <label for="music-rest-color">Kickroll-Zwischenfarbe</label>
+          <input id="music-rest-color" type="color" value={hex($appState.prefs.music_rest_color)}
+            onchange={(e) => invoke("set_music_rest_color", { color: rgb(e.currentTarget.value) }).catch((err) => lastError.set(String(err)))} />
+        </div>
+        <div class="music-preview" aria-label="Live-Vorschau der Musikreaktion">
+          <div class="music-preview-label">Live-Vorschau · {EFFECTS.find((e) => e[0] === previewStyleNow)?.[1] ?? ""}{$appState.prefs.music_mixer ? ` · ${mixerSection}` : ""}</div>
+          <div class="music-preview-board">
+            {#each Array.from({ length: 9 }, (_, i) => i) as i}
+              <span style="background: {musicLedColor(i)}"></span>
+            {/each}
+          </div>
+          <div class="music-meter"><span style="width: {Math.round(musicLevel * 100)}%"></span></div>
+        </div>
+      {/if}
+    </div>
+    <div class="sec">
+      <div class="sec-h">Effekt · ganzes Board{shownEffect ? ` · ${EFFECTS.find((e) => e[0] === shownEffect)?.[1] ?? ""}` : ""}</div>
       <div class="grid-3">
         {#each EFFECTS as [k, name]}
-          <button class="tile tile-row" class:is-on={leds.effect === k} aria-pressed={leds.effect === k} disabled={tooOld && k === "dim"}
+          <button class="tile tile-row" class:is-on={shownEffect === k} aria-pressed={shownEffect === k} disabled={tooOld && k === "dim"}
             onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
         {/each}
       </div>
@@ -134,4 +219,16 @@
 <style>
   .off { opacity: 0.45; }
   .mk { color: #0b0b0b; text-shadow: 0 0 2px rgba(255, 255, 255, 0.6); }
+  .music-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+  .music-sensitivity { display: grid; gap: 5px; }
+  .music-sensitivity output { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 700; }
+  .sensitivity-slider { width: 100%; accent-color: var(--accent); }
+  .sensitivity-scale { display: flex; justify-content: space-between; color: var(--text-dim); font-size: 10px; }
+  .music-row input[type="color"] { width: 44px; height: 28px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+  .music-preview { display: grid; grid-template-columns: 1fr 74px; align-items: center; gap: 8px 12px; }
+  .music-preview-label { font-size: 12px; color: var(--text-dim); }
+  .music-preview-board { grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-columns: repeat(3, 18px); gap: 4px; padding: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  .music-preview-board span { width: 18px; height: 18px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .music-meter { height: 5px; background: var(--panel); border-radius: 4px; overflow: hidden; }
+  .music-meter span { display: block; height: 100%; background: var(--accent); transition: width 70ms linear; }
 </style>
