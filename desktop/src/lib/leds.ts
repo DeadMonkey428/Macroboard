@@ -13,6 +13,12 @@ export interface Leds {
   press_dur?: number;
   /** Einstellungen je Effekt (Firmware 0.12); fehlt = Standard */
   fx?: Record<string, Record<string, number>>;
+  pattern?: { seconds: number; color?: RGB; colors?: RGB[] }[];
+  pattern_name?: string;
+  pattern_speed?: number;
+  pattern_mode?: "loop" | "pingpong";
+  pattern_transition?: "cut" | "fade";
+  pattern_gradient?: boolean;
 }
 
 /** Einstellungen je Effekt: Name → [min, max, Standard] – wie FX in firmware/leds.py. */
@@ -66,7 +72,59 @@ const mix = (a: RGB, b: RGB | number[], f: number): RGB => [
 const hash = (n: number) => (n * 1103515245 + 12345) % 2147483648; // exakt bis 2^53, reicht für n < 8e6
 const pymod = (a: number, b: number) => ((a % b) + b) % b; // Python-% für negative Zahlen
 
-export function frame(leds: Leds, t: number, pressed: boolean[], since: number[] = Array(9).fill(NEVER)): RGB[] {
+export function patternDuration(leds: Leds): number {
+  const pattern = leds.pattern?.length ? leds.pattern : [{ seconds: 1, color: [255, 0, 0] as RGB }];
+  const order = leds.pattern_mode === "pingpong" && pattern.length > 2
+    ? [...pattern, ...pattern.slice(1, -1).reverse()]
+    : pattern;
+  const speed = Math.max(0.25, Math.min(3, leds.pattern_speed ?? 1));
+  return order.reduce((sum, step) => sum + Math.max(0, step.seconds) / speed, 0);
+}
+
+export function patternPosition(leds: Leds, t: number) {
+  const pattern = leds.pattern?.length ? leds.pattern : [{ seconds: 1, color: [255, 0, 0] as RGB }];
+  let order = leds.pattern_mode === "pingpong" && pattern.length > 2
+    ? [...pattern, ...pattern.slice(1, -1).reverse()]
+    : pattern;
+  const speed = Math.max(0.25, Math.min(3, leds.pattern_speed ?? 1));
+  const duration = (step: (typeof order)[number]) => step.seconds / speed;
+  order = order.filter((step) => step.seconds > 0);
+  if (!order.length) {
+    const step = pattern[0];
+    return { step, next: step, index: 0, progress: 0, fadeProgress: 0, remaining: 0 };
+  }
+  const cycle = order.reduce((sum, step) => sum + duration(step), 0);
+  let pos = pymod(t, cycle);
+  let index = 0;
+  while (index < order.length - 1 && pos >= duration(order[index])) {
+    pos -= duration(order[index]);
+    index++;
+  }
+  const step = order[index];
+  const stepDuration = duration(step);
+  const fadeDuration = Math.min(0.25, stepDuration / 2);
+  const fadeStart = stepDuration - fadeDuration;
+  const fadeProgress = leds.pattern_transition === "fade" && pos >= fadeStart
+    ? Math.max(0, Math.min(1, (pos - fadeStart) / fadeDuration))
+    : 0;
+  return { step, next: order[(index + 1) % order.length], index: pattern.indexOf(step), progress: pos / stepDuration, fadeProgress, remaining: stepDuration - pos };
+}
+
+export function patternFrame(leds: Leds, t: number): RGB[] {
+  const state = patternPosition(leds, t);
+  const readColors = (step: NonNullable<Leds["pattern"]>[number]) => Array.from({ length: 9 }, (_, i) =>
+    [...(step.colors?.[i] ?? step.color ?? [255, 0, 0])] as RGB,
+  );
+  const gradient = (colors: RGB[]) => leds.pattern_gradient
+    ? colors.map((_, i) => mix(colors[0], colors[8], i / 8))
+    : colors;
+  const current = gradient(readColors(state.step));
+  if (state.fadeProgress <= 0) return current;
+  const next = gradient(readColors(state.next));
+  return current.map((color, i) => mix(color, next[i], state.fadeProgress));
+}
+
+export function frame(leds: Leds, t: number, pressed: boolean[], since: number[] = Array(9).fill(NEVER), status?: (RGB | null)[]): RGB[] {
   leds = migrateLeds(leds);
   const { effect, speed, colors } = leds;
   const idx = Array.from({ length: 9 }, (_, i) => i);
@@ -75,6 +133,8 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
     const shift = Math.trunc(t * speed * 20);
     const w = fxValue(leds, "rainbow", "width");
     px = idx.map((i) => wheel((Math.floor((i * 256 * w) / 45) + shift) & 255));
+  } else if (effect === "custom") {
+    px = patternFrame(leds, t);
   } else if (effect === "static") {
     px = colors.map((c) => [c[0], c[1], c[2]]);
   } else if (effect === "breathe") {
@@ -123,6 +183,7 @@ export function frame(leds: Leds, t: number, pressed: boolean[], since: number[]
   } else {
     px = idx.map(() => BLACK);
   }
+  if (status && effect !== "custom") px = px.map((color, i) => status[i] ?? color);
   return press(leds, px, t, pressed, since);
 }
 

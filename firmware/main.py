@@ -430,8 +430,7 @@ def tick():
             pixels.fill((int(255 * f), int(160 * f), 0))
         else:
             since = [1000.0 if p is None else (clock_ms - p) / 1000 for p in released_at]
-            px = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since)
-            pixels[:] = [px[i] if c is None else tuple(c) for i, c in enumerate(mode.status)]  # Status vom PC gewinnt
+            pixels[:] = frame(config["leds"], (clock_ms % protocol.EFFECT_WRAP_MS) / 1000, pressed, since, mode.status)
         pixels.show()
 
 

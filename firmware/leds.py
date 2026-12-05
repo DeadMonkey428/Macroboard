@@ -44,12 +44,56 @@ def _mix(a, b, f):
     return (int(a[0] + (b[0] - a[0]) * f), int(a[1] + (b[1] - a[1]) * f), int(a[2] + (b[2] - a[2]) * f))
 
 
+def _pattern_frame(leds, t):
+    pattern = leds.get("pattern") or [{"seconds": 1, "color": [255, 0, 0]}]
+    order = list(pattern)
+    if leds.get("pattern_mode") == "pingpong" and len(pattern) > 2:
+        order.extend(pattern[-2:0:-1])
+    order = [step for step in order if step["seconds"] > 0]
+    if not order:
+        step = pattern[0]
+        current = step.get("colors", [step.get("color", [255, 0, 0])] * 9)
+        if leds.get("pattern_gradient"):
+            current = [_mix(current[0], current[8], i / 8) for i in range(9)]
+        return current
+    speed = max(0.25, min(3, leds.get("pattern_speed", 1)))
+    duration = lambda step: step["seconds"] / speed
+    cycle = sum(duration(step) for step in order)
+    pos = t % cycle
+    index = 0
+    while index < len(order) - 1 and pos >= duration(order[index]):
+        pos -= duration(order[index])
+        index += 1
+    step = order[index]
+    next_step = order[(index + 1) % len(order)]
+
+    def colors_for(item):
+        return [item.get("colors", [item.get("color", [255, 0, 0])] * 9)[i] for i in range(9)]
+
+    current = colors_for(step)
+    target = colors_for(next_step)
+    if leds.get("pattern_gradient"):
+        start, end = current[0], current[8]
+        current = [_mix(start, end, i / 8) for i in range(9)]
+        start, end = target[0], target[8]
+        target = [_mix(start, end, i / 8) for i in range(9)]
+
+    if leds.get("pattern_transition") == "fade":
+        step_duration = duration(step)
+        fade_duration = min(0.25, step_duration / 2)
+        fade_start = step_duration - fade_duration
+        if pos >= fade_start:
+            progress = max(0, min(1, (pos - fade_start) / fade_duration))
+            return [_mix(current[i], target[i], progress) for i in range(9)]
+    return current
+
+
 def _hash(n):
     # ponytail: einfacher LCG statt random – Vorschau in der App funkelt exakt wie das Board
     return (n * 1103515245 + 12345) % 2147483648
 
 
-def frame(leds, t, pressed, since=None):
+def frame(leds, t, pressed, since=None, status=None):
     """t: Effekt-Uhr in s; pressed: 9 bool; since: s seit letztem Druck je Taste (für reaktive Effekte)."""
     effect = leds["effect"]
     speed = leds["speed"]
@@ -60,6 +104,8 @@ def frame(leds, t, pressed, since=None):
         shift = int(t * speed * 20)
         w = _p(leds, "rainbow", "width")
         px = [wheel((i * 256 * w // 45 + shift) & 255) for i in range(9)]
+    elif effect == "custom":
+        px = [tuple(c) for c in _pattern_frame(leds, t)]
     elif effect == "static":
         px = [tuple(c) for c in colors]
     elif effect == "breathe":
@@ -103,6 +149,8 @@ def frame(leds, t, pressed, since=None):
         px = [_scale(colors[i], glow) if _hash(step * 9 + i) % 10 < dens else (0, 0, 0) for i in range(9)]
     else:
         px = [(0, 0, 0)] * 9
+    if status is not None and effect != "custom":
+        px = [px[i] if c is None else tuple(c) for i, c in enumerate(status)]
     return press(leds, px, t, pressed, since)
 
 

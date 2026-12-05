@@ -1,5 +1,6 @@
 // SVG-Icons (24×24, Strich) aus dem Redesign-Prototyp. Name → Inhalt des <svg>.
 export const GLYPHS: Record<string, string> = {
+  "palette": "<path d=\"M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 1.7-4.3 1.7 1.7 0 0 1 1.7-1.7A2.5 2.5 0 0 1 19.5 12H21a9 9 0 0 0-9-9z\"></path><circle cx=\"7.5\" cy=\"10\" r=\"1\"></circle><circle cx=\"10.5\" cy=\"6.5\" r=\"1\"></circle><circle cx=\"15\" cy=\"7.5\" r=\"1\"></circle><circle cx=\"17\" cy=\"11\" r=\"1\"></circle>",
   "grid": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"></rect><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"></rect><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"></rect><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"></rect>",
   "kbd": "<rect x=\"2\" y=\"6\" width=\"20\" height=\"12\" rx=\"2\"></rect><path d=\"M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10\"></path>",
   "vol": "<path d=\"M11 5 6 9H3v6h3l5 4z\"></path><path d=\"M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13\"></path>",

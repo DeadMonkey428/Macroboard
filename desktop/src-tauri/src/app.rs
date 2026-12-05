@@ -1010,7 +1010,13 @@ impl Shared {
         let (colors, changed, send) = {
             let mut s = self.state.lock().unwrap();
             let (map, actions) = s.active_map();
-            let colors = status::status_colors(map, actions, audio, &s.toggles);
+            let pattern_active = s.config.as_ref()
+                .and_then(|c| c["leds"]["effect"].as_str()) == Some("custom");
+            let colors = if pattern_active {
+                vec![None; 9]
+            } else {
+                status::status_colors(map, actions, audio, &s.toggles)
+            };
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
             s.status_leds = colors.clone();

@@ -15,6 +15,7 @@
     ["twinkle", "Funkeln", true, true],
     ["breathe", "Atmen", true, true],
     ["static", "Statisch", false, true],
+    ["custom", "Eigenes Muster", false, false],
     ["dim", "Gedimmt", false, true],
     ["off", "Aus", false, false],
   ] as const;
@@ -28,6 +29,7 @@
   // Alte Firmware liefert kein press_effect → so lesen, wie Firmware 0.9 es umdeuten würde
   const leds = $derived($appState?.config?.leds ? migrateLeds($appState.config.leds) : undefined);
   const effect = $derived(EFFECTS.find((e) => e[0] === leds?.effect));
+  const effectName = $derived(leds?.effect === "custom" ? (leds.pattern_name?.trim() || "Eigenes Muster") : effect?.[1] ?? "");
   const press = $derived(PRESS.find((p) => p[0] === leds?.press_effect));
   const tooOld = $derived(($appState?.proto ?? 6) < 6);
   const setLeds = (change: Partial<Leds>) => updateConfig((c) => (c.leds = { ...migrateLeds(c.leds), ...change }));
@@ -57,11 +59,11 @@
 {#if leds}
   <div class="dock-cols">
     <div class="sec">
-      <div class="sec-h">Effekt · ganzes Board</div>
+      <div class="sec-h">Effekt · ganzes Board{effectName ? ` · ${effectName}` : ""}</div>
       <div class="grid-3">
         {#each EFFECTS as [k, name]}
           <button class="tile tile-row" class:is-on={leds.effect === k} aria-pressed={leds.effect === k} disabled={tooOld && k === "dim"}
-            onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
+            onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{k === "custom" ? (leds.pattern_name?.trim() || name) : name}</button>
         {/each}
       </div>
       <div class="slider"><label for="br">Helligkeit</label>

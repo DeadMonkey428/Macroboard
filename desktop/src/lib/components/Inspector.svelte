@@ -8,8 +8,16 @@
   import LedPanel from "./LedPanel.svelte";
   import Icon from "./Icon.svelte";
 
-  let { index, onselect, onopensounds }: { index: number; onselect: (i: number) => void; onopensounds?: () => void } = $props();
+  let { index, onselect, onopensounds, openLight = false, onLightOpened }: {
+    index: number; onselect: (i: number) => void; onopensounds?: () => void; openLight?: boolean; onLightOpened?: () => void;
+  } = $props();
   let tab: "key" | "light" = $state("key");
+  $effect(() => {
+    if (openLight) {
+      tab = "light";
+      onLightOpened?.();
+    }
+  });
   const v8 = $derived(($appState?.proto ?? 0) >= 8);
   const led = $derived($appState?.config?.leds.colors[index] ?? [0, 0, 0]);
   const actions = $derived($current.profile ? $current.profile.actions.keys : ($appState?.actions.keys ?? {}));
