@@ -60,6 +60,41 @@ fn set_sleep_prefs(app: AppHandle, shared: S, prefs: sleep::Prefs) -> Result<(),
     shared.set_sleep_prefs(&app, prefs)
 }
 
+#[tauri::command]
+fn set_music_leds(app: AppHandle, shared: S, on: bool) -> Result<(), String> {
+    shared.set_music_leds(&app, on)
+}
+
+#[tauri::command]
+fn set_music_source(app: AppHandle, shared: S, source: String) -> Result<(), String> {
+    shared.set_music_source(&app, source)
+}
+
+#[tauri::command]
+fn set_music_auto_colors(app: AppHandle, shared: S, on: bool) -> Result<(), String> {
+    shared.set_music_auto_colors(&app, on)
+}
+
+#[tauri::command]
+fn set_music_sensitivity(app: AppHandle, shared: S, sensitivity: u8) -> Result<(), String> {
+    shared.set_music_sensitivity(&app, sensitivity)
+}
+
+#[tauri::command]
+fn set_music_flash_color(app: AppHandle, shared: S, color: [u8; 3]) -> Result<(), String> {
+    shared.set_music_flash_color(&app, color)
+}
+
+#[tauri::command]
+fn set_music_rest_color(app: AppHandle, shared: S, color: [u8; 3]) -> Result<(), String> {
+    shared.set_music_rest_color(&app, color)
+}
+
+#[tauri::command]
+fn set_music_mixer(app: AppHandle, shared: S, on: bool) -> Result<(), String> {
+    shared.set_music_mixer(&app, on)
+}
+
 #[tauri::command(async)]
 fn list_ports() -> Vec<board::PortRow> {
     board::list_ports()
@@ -243,7 +278,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_state, set_config, set_action, save_profile, delete_profile, flip_toggle, list_ports, set_profile_pin, set_sleep_prefs, set_oled_live, live_images, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
+            get_state, set_config, set_action, save_profile, delete_profile, flip_toggle, list_ports, set_profile_pin, set_sleep_prefs, set_music_leds, set_music_source, set_music_auto_colors, set_music_sensitivity, set_music_flash_color, set_music_rest_color, set_music_mixer, set_oled_live, live_images, export_backup, import_backup, set_oled_icon, set_oled_custom, set_oled_slots, set_test_mode, add_sounds, remove_sound, update_sound, set_sound_master, set_sound_mirror, output_devices, play_sound, stop_sounds, playing_sounds, bundled_firmware, update_target, update_firmware, rescan, clear_error, get_autostart, set_autostart, list_programs, get_icon, quit
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;

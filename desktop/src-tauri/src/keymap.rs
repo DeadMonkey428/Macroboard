@@ -86,7 +86,12 @@ impl Profile {
 
 /// Profil für ein Programm (exe-Name, Groß/Klein egal); das erste passende gewinnt.
 pub fn profile_for<'a>(profiles: &'a [Profile], exe: &str) -> Option<&'a Profile> {
-    profiles.iter().find(|p| p.exes.iter().any(|e| e.eq_ignore_ascii_case(exe)))
+    let exe = exe_name(exe);
+    let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+    profiles.iter().find(|p| p.exes.iter().any(|e| {
+        let key = exe_name(e.trim());
+        key.strip_suffix(".exe").unwrap_or(&key).eq_ignore_ascii_case(stem)
+    }))
 }
 
 /// Profil, das gilt: fest eingestellt (pin: Some("") = Standard, Some(id)) oder automatisch nach Programm.

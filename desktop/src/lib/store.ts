@@ -63,6 +63,7 @@ export interface AppState {
   port: string | null;
   fw: string | null;
   time_ms_at: [number, number] | null;
+  music_mixer_effect: string | null;
   config: Config | null;
   actions: { keys: Record<string, Action> };
   dirty: boolean;
@@ -80,7 +81,7 @@ export interface AppState {
   /** Soundboard-Bibliothek */
   sounds: { sounds: Sound[]; master: number; mirror?: string | null };
   /** Windows: Mikro/Lautsprecher stumm? (null = unbekannt) */
-  audio: { mic: boolean | null; speaker: boolean | null };
+  audio: { mic: boolean | null; speaker: boolean | null; volume?: number | null; music_bands?: [number, number, number, number] | null; kick_beat?: number; bass_beat?: number; melody_beat?: number; music_section?: number; kickroll_active?: boolean };
   /** Status-Licht je Taste (liegt über allen Effekten) */
   status_leds: ([number, number, number] | null)[];
   /** Programm-Profile (v8) und das gerade am Board geltende */
@@ -93,7 +94,7 @@ export interface AppState {
   /** Umschalt-Tasten mit Tasten-Kombination: Zustand B aktiv? (je Slot) */
   toggles: Record<string, boolean>;
   /** Ruhezustand: Einstellungen und ob das Board gerade schläft */
-  prefs: { sleep_lock: boolean; idle_min: number };
+  prefs: { sleep_lock: boolean; idle_min: number; music_leds: boolean; music_source: "kick" | "bass" | "kick_bass" | "melody"; music_auto_colors: boolean; music_sensitivity: number; music_mixer: boolean; music_flash_color: [number, number, number]; music_rest_color: [number, number, number] };
   asleep: boolean;
   /** Profil fest eingestellt (Tray): null = automatisch, "" = Standard, sonst Profil-ID */
   profile_pin: string | null;

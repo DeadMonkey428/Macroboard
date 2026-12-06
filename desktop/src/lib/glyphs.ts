@@ -20,6 +20,7 @@ export const GLYPHS: Record<string, string> = {
   "micoff": "<rect x=\"9\" y=\"2\" width=\"6\" height=\"11\" rx=\"3\"></rect><path d=\"M5 10v1a7 7 0 0 0 12 4.5M12 18v4M3 3l18 18\"></path>",
   "stop": "<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1.5\"></rect>",
   "plus": "<path d=\"M12 5v14M5 12h14\"></path>",
+  "minus": "<path d=\"M5 12h14\"></path>",
   "x": "<path d=\"M6 6l12 12M18 6 6 18\"></path>",
   "up": "<path d=\"M12 19V5M6 11l6-6 6 6\"></path>",
   "down": "<path d=\"M12 5v14M6 13l6 6 6-6\"></path>",
