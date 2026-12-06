@@ -566,6 +566,20 @@ def test_pattern_compact_and_old_lists_converted():
     raises(validate_leds, dict(leds, pattern=[{"seconds": 61, "colors": "000000" * 9}]))
 
 
+def test_saved_015_config_survives_update():
+    # So lag eine Config von Firmware 0.15 im Speicher: Muster als Listen, alle Muster-Felder gesetzt
+    cfg = default_config()
+    cfg["keys"][1] = {"type": "combo", "codes": [224, 4], "hold": {"type": "host"}}
+    cfg["leds"].update(effect="custom", pattern=[{"seconds": 1, "color": [255, 0, 0]}, {"seconds": 0.5, "colors": [[0, 0, 255]] * 9}],
+                       pattern_name="Mein", pattern_speed=1, pattern_mode="loop", pattern_transition="fade", pattern_gradient=False)
+    m = unpack(_MAGIC_015 + len(json.dumps(cfg).encode()).to_bytes(2, "big") + json.dumps(cfg).encode())
+    assert m["keys"] == cfg["keys"]  # Belegung bleibt – kein stilles Zurücksetzen auf Standard
+    assert m["leds"]["effect"] == "custom" and m["leds"]["pattern"][1] == {"seconds": 0.5, "colors": "0000ff" * 9}
+
+
+_MAGIC_015 = b"MB"
+
+
 def test_set_config_rejects_config_too_big_for_storage():
     from protocol import handle_line
     import protocol
