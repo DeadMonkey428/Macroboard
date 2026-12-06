@@ -27,26 +27,6 @@ pub fn parse_slot(id: &str) -> Option<Slot> {
     Some(Slot { layer, key, gesture })
 }
 
-/// Der schlichte Eintrag, den dieser Slot auslöst (ohne Gesten); fehlt er, `none`.
-pub fn entry_at(map: &Value, id: &str) -> Value {
-    let none = json!({"type": "none"});
-    let Some(s) = parse_slot(id) else { return none };
-    let e = &map[if s.layer { "layer" } else { "keys" }][s.key];
-    let e = match &s.gesture {
-        Some(g) => &e[g.as_str()],
-        None => e,
-    };
-    match e.as_object() {
-        Some(o) => {
-            let mut o = o.clone();
-            o.remove("hold");
-            o.remove("double");
-            Value::Object(o)
-        }
-        None => none,
-    }
-}
-
 /// Slot leeren: Tippen wird `none` (Gesten bleiben), eine Geste fällt weg.
 pub fn clear_slot(map: &mut Value, id: &str) {
     let Some(s) = parse_slot(id) else { return };
@@ -180,16 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn entry_at_slot_is_plain() {
-        let m = map();
-        assert_eq!(entry_at(&m, "3"), json!({"type": "host"}));
-        assert_eq!(entry_at(&m, "3.hold"), json!({"type": "combo", "codes": [4]}));
-        assert_eq!(entry_at(&m, "L0"), json!({"type": "consumer", "code": 233}));
-        assert_eq!(entry_at(&m, "L0.hold"), json!({"type": "none"}));
-        assert_eq!(entry_at(&json!({"keys": []}), "L4"), json!({"type": "none"})); // alte Config ohne layer
-    }
-
-    #[test]
     fn clear_slot_keeps_other_gestures() {
         let mut m = map();
         clear_slot(&mut m, "3.hold");
@@ -207,6 +177,8 @@ mod tests {
         let list = vec![p.clone()];
         assert_eq!(profile_for(&list, "Photoshop.EXE").map(|p| p.id.as_str()), Some("a"));
         assert!(profile_for(&list, "code.exe").is_none());
+        let named = vec![Profile { exes: vec!["Photoshop".into()], ..p.clone() }]; // aus der App-Auswahl, ohne .exe
+        assert_eq!(profile_for(&named, r"C:\Adobe\Photoshop.exe").map(|p| p.id.as_str()), Some("a"));
         assert_eq!(p.set_profile_msg()["layer"].as_array().unwrap().len(), 9);
         assert_eq!(exe_name(r"C:\Program Files\Adobe\Photoshop.exe"), "photoshop.exe");
     }

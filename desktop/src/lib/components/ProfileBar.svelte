@@ -20,6 +20,7 @@
     s?.profile_pin != null ? "fest eingestellt" : s?.active_profile ? `${s.last_exe ?? "Programm"} im Vordergrund` : s?.last_exe ? `kein Profil für ${s.last_exe}` : "kein Programm-Profil aktiv",
   );
   let showApps = $state(false);
+  let newExe = $state("");
 
   // Profil weg (gelöscht) → zurück auf Standard
   $effect(() => {
@@ -63,10 +64,13 @@
   function addExe(exe: string) {
     const e = exe.trim().toLowerCase();
     if (p && e && !p.exes.includes(e)) save({ ...p, exes: [...p.exes, e] });
+    newExe = "";
   }
   function chooseApp(program: Program) {
-    // Der Prozessname ist bei den meisten Desktop-Apps der App-Name ohne Endung.
-    addExe(program.name.replace(/\.exe$/i, ""));
+    // Desktop-Apps ohne App-ID: Pfad endet auf die .exe. Sonst (Store-App, App-ID) nur der Anzeigename –
+    // stimmt der nicht mit dem Prozess überein, hilft das Eingabefeld oder der Chip „zuletzt benutzt“.
+    const file = program.path.split("\\").pop() ?? "";
+    addExe(/\.exe$/i.test(file) ? file : program.name);
     showApps = false;
   }
 </script>
@@ -112,6 +116,8 @@
         <button class="chip chip-add" onclick={() => addExe(s.last_exe ?? "")} title="Zuletzt benutztes Programm"><Icon name="plus" />{s.last_exe}</button>
       {/if}
       <button class="btn btn-sm" onclick={() => (showApps = !showApps)} title="App aus der Programmliste auswählen"><Icon name="plus" />App auswählen</button>
+      <input class="input exe" placeholder="programm.exe" aria-label="Programm von Hand hinzufügen" bind:value={newExe}
+        onkeydown={(e) => e.key === "Enter" && addExe(newExe)} onchange={() => addExe(newExe)} />
     </div>
     {#if showApps}
       <div class="app-picker">
@@ -129,6 +135,7 @@
 
 <style>
   .profile-dropdown { position: relative; }
+  .exe { height: 26px; width: 130px; flex: none; font-size: 12px; }
   .prof { width: 220px; height: 30px; display:flex; align-items:center; justify-content:center; position:relative; cursor:pointer; list-style:none; }
   .prof > span { min-width:0; overflow:hidden; padding:0 22px; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
   .prof > :global(.ico) { position:absolute; top:50%; right:8px; flex:none; transform:translateY(-50%); }
