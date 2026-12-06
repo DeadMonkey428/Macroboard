@@ -1104,6 +1104,7 @@ impl Shared {
             self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
             let pattern_active = s.config.as_ref()
                 .and_then(|c| c["leds"]["effect"].as_str()) == Some("custom");
+            let status = status::status_colors(map, actions, audio, &s.toggles);
             let colors = if pattern_active {
                 vec![None; 9]
             } else if s.prefs.music_leds {
@@ -1122,9 +1123,11 @@ impl Shared {
                 let use_rest_color = audio.kickroll_active
                     && matches!(s.prefs.music_source.as_str(), "kick" | "bass" | "kick_bass");
                 let signal_active = bands.is_some_and(|b| b.iter().any(|v| *v > 0.002));
-                music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, s.prefs.music_rest_color, use_rest_color, signal_active, mixer_effect, mixer_section)
+                let music = music_colors(Some(level), beat, leds, self.now_playing.get().as_ref(), self.now(), s.prefs.music_auto_colors, s.prefs.music_sensitivity, s.prefs.music_flash_color, s.prefs.music_rest_color, use_rest_color, signal_active, mixer_effect, mixer_section);
+                // Status (Mikro stumm, Umschalt-Tasten) bleibt auch im Musikmodus sichtbar
+                music.into_iter().zip(status).map(|(m, st)| st.or(m)).collect()
             } else {
-                status::status_colors(map, actions, audio, &s.toggles)
+                status
             };
             let changed = s.audio != audio || s.status_leds != colors;
             s.audio = audio;
