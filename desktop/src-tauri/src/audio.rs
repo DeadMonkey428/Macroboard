@@ -5,8 +5,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const POLL: Duration = Duration::from_millis(50);
-const STATE_POLL: Duration = Duration::from_millis(300);
+const POLL: Duration = Duration::from_millis(300);
 
 pub struct AudioMonitor {
     tx: Sender<Sender<Result<bool, String>>>,
@@ -21,20 +20,16 @@ impl AudioMonitor {
         let st = state.clone();
         std::thread::spawn(move || {
             imp::init();
-            let mut last_state = std::time::Instant::now() - STATE_POLL;
             loop {
                 let reply = match rx.recv_timeout(POLL) {
                     Ok(reply) => Some((reply, imp::toggle(true))),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 };
+                // Musikwerte schreibt der Loopback-Stream selbst – hier nur Mikro/Lautsprecher, ohne die Sperre zu halten
+                let (mic, speaker, volume) = (imp::muted(true), imp::muted(false), imp::level(false));
                 let mut state = st.lock().unwrap();
-                if last_state.elapsed() >= STATE_POLL {
-                    state.mic = imp::muted(true);
-                    state.speaker = imp::muted(false);
-                    state.volume = imp::level(false);
-                    last_state = std::time::Instant::now();
-                }
+                (state.mic, state.speaker, state.volume) = (mic, speaker, volume);
                 // erst nach dem Neulesen antworten – der Aufrufer zeigt das Licht dann sofort richtig
                 if let Some((reply, r)) = reply {
                     let _ = reply.send(r);
@@ -55,7 +50,7 @@ impl AudioMonitor {
         *self.state.lock().unwrap()
     }
 
-    /// Loopback nur auf ausdrÃ¼cklichen Wunsch starten; Ausschalten beendet den Stream sofort.
+    /// Loopback nur auf ausdrücklichen Wunsch starten; Ausschalten beendet den Stream sofort.
     pub fn set_music_capture(&self, on: bool) -> Result<(), String> {
         let mut stream = self._music_stream.lock().unwrap();
         if on && stream.is_none() {
@@ -154,6 +149,8 @@ mod imp {
 
     struct SpectrumAnalyzer {
         sample_rate: f32,
+        /// Hann-Fenster für 1024 Werte, einmal berechnet (vorher je Wert und Frequenz ein cos)
+        window: Vec<f32>,
         samples: VecDeque<f32>,
         smoothed: [f32; 4],
         averages: [f32; 3],
@@ -176,6 +173,7 @@ mod imp {
             let now = Instant::now();
             Self {
                 sample_rate,
+                window: (0..1024).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / 1023.0).cos()).collect(),
                 samples: VecDeque::with_capacity(2048),
                 smoothed: [0.0; 4],
                 averages: [0.0; 3],
@@ -198,7 +196,7 @@ mod imp {
             self.samples.extend(input.iter().copied());
             let mut latest = None;
             while self.samples.len() >= 1024 {
-                let frame: Vec<f32> = self.samples.iter().take(1024).copied().collect();
+                let frame: Vec<f32> = self.samples.iter().zip(&self.window).map(|(s, w)| s * w).collect();
                 for _ in 0..512 { self.samples.pop_front(); }
                 let raw = [
                     band_level(&frame, self.sample_rate, &[35.0, 45.0, 55.0, 65.0, 75.0, 90.0, 110.0, 130.0]),
@@ -284,15 +282,33 @@ mod imp {
         let energy = frequencies.iter().filter(|f| **f < rate * 0.48).map(|frequency| {
             let coeff = 2.0 * (std::f32::consts::TAU * frequency / rate).cos();
             let (mut q1, mut q2) = (0.0, 0.0);
-            for (i, sample) in samples.iter().enumerate() {
-                let window = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (n - 1.0)).cos();
-                let q0 = coeff * q1 - q2 + sample * window;
+            for sample in samples {
+                let q0 = coeff * q1 - q2 + sample;
                 q2 = q1;
                 q1 = q0;
             }
             (q1 * q1 + q2 * q2 - coeff * q1 * q2).max(0.0).sqrt() * 2.0 / n
         }).sum::<f32>() / frequencies.len() as f32;
         energy.clamp(0.0, 1.0)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::SpectrumAnalyzer;
+
+        fn bands(freq: f32) -> [f32; 4] {
+            let mut a = SpectrumAnalyzer::new(48000.0);
+            let tone: Vec<f32> = (0..9600).map(|i| 0.5 * (std::f32::consts::TAU * freq * i as f32 / 48000.0).sin()).collect();
+            a.push(&tone).unwrap().0
+        }
+
+        #[test]
+        fn tiefer_ton_im_kick_band_hoher_in_der_melodie() {
+            let low = bands(60.0);
+            assert!(low[0] > 5.0 * low[2] && low[0] > 5.0 * low[3], "{low:?}");
+            let mid = bands(440.0);
+            assert!(mid[2] > 5.0 * mid[0] && mid[2] > 5.0 * mid[3], "{mid:?}");
+        }
     }
 }
 
