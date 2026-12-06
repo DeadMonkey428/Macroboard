@@ -7,7 +7,7 @@ from leds import FX
 KEY_COUNT = 9
 MAX_LINE = 4096
 NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
-HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.14", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.15", "keys": 9}
 
 
 class Mode:
@@ -28,7 +28,7 @@ class Mode:
 ICON_BYTES = 360  # 72×40, SSD1306-Seitenformat
 EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohne Sprung
 
-EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle", "dim")
+EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle", "dim", "custom")
 PRESS_EFFECTS = ("glow", "fade", "ring", "cross", "flash", "off")
 WHITE = [255, 255, 255]
 _MAGIC = b"MB\x01"
@@ -40,12 +40,43 @@ def default_config():
     leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
             "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
             "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4, "fx": {}}
+    leds["pattern"] = [{"seconds": 1, "color": [255, 0, 0]}, {"seconds": 1, "color": [0, 0, 255]}]
     return {"keys": keys, "layer": [{"type": "none"} for _ in range(KEY_COUNT)], "leds": leds}
 
 
 def _int(x, lo, hi, what):
     if type(x) is not int or not lo <= x <= hi:
         raise ValueError("%s muss eine Zahl %d-%d sein" % (what, lo, hi))
+    return x
+
+
+def _duration(x, what):
+    if type(x) not in (int, float) or not 0 <= x <= 60:
+        raise ValueError("%s muss zwischen 0 und 60 Sekunden liegen" % what)
+    return round(x * 20) / 20
+
+
+def _pattern_speed(x):
+    if x is None:
+        return 1
+    if type(x) not in (int, float) or not 0.25 <= x <= 3:
+        raise ValueError("leds.pattern_speed muss zwischen 0.25 und 3 liegen")
+    return round(x * 20) / 20
+
+
+def _choice(x, choices, default, what):
+    if x is None:
+        return default
+    if x not in choices:
+        raise ValueError("%s ungültig" % what)
+    return x
+
+
+def _bool(x, default, what):
+    if x is None:
+        return default
+    if type(x) is not bool:
+        raise ValueError("%s muss wahr oder falsch sein" % what)
     return x
 
 
@@ -145,7 +176,41 @@ def validate_leds(obj):
             "press_color": None if pc is None else _color(pc, "leds.press_color"),
             "press_effect": _press_effect(obj.get("press_effect")),
             "press_dur": _int(obj.get("press_dur"), 1, 10, "leds.press_dur"),
-            "fx": _fx(obj.get("fx"))}
+            "fx": _fx(obj.get("fx")), "pattern": _pattern(obj.get("pattern")),
+            "pattern_name": _pattern_name(obj.get("pattern_name")),
+            "pattern_speed": _pattern_speed(obj.get("pattern_speed")),
+            "pattern_mode": _choice(obj.get("pattern_mode"), ("loop", "pingpong"), "loop", "leds.pattern_mode"),
+            "pattern_transition": _choice(obj.get("pattern_transition"), ("cut", "fade"), "cut", "leds.pattern_transition"),
+            "pattern_gradient": _bool(obj.get("pattern_gradient"), False, "leds.pattern_gradient")}
+
+
+def _pattern_name(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("leds.pattern_name muss Text sein")
+    return value.strip()[:24]
+
+
+def _pattern(raw):
+    if raw is None:
+        return [{"seconds": 1, "color": [255, 0, 0]}, {"seconds": 1, "color": [0, 0, 255]}]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 32:
+        raise ValueError("leds.pattern muss 1-32 Schritte enthalten")
+    out = []
+    for i, step in enumerate(raw):
+        if not isinstance(step, dict):
+            raise ValueError("leds.pattern[%d] muss ein Objekt sein" % i)
+        item = {"seconds": _duration(step.get("seconds"), "leds.pattern.seconds")}
+        if step.get("colors") is not None:
+            colors = step["colors"]
+            if not isinstance(colors, list) or len(colors) != 9:
+                raise ValueError("leds.pattern.colors muss 9 Farben enthalten")
+            item["colors"] = [_color(c, "leds.pattern.colors") for c in colors]
+        else:
+            item["color"] = _color(step.get("color"), "leds.pattern.color")
+        out.append(item)
+    return out
 
 
 def _fx(raw):

@@ -211,7 +211,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (10, "circuitpython-0.14")
+    assert (HELLO["proto"], HELLO["fw"]) == (10, "circuitpython-0.15")
 
 
 def test_test_mode_switches_and_is_reported_in_hello():

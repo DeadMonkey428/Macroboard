@@ -15,16 +15,22 @@
   import OledEditor from "$lib/components/OledEditor.svelte";
   import TestMode from "$lib/components/TestMode.svelte";
   import Soundboard from "$lib/components/Soundboard.svelte";
+  import LedPatternEditor from "$lib/components/LedPatternEditor.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import Setup from "$lib/components/Setup.svelte";
 
   let selected = $state(0);
-  let page: "board" | "settings" | "sounds" = $state("board");
+  let page: "board" | "patterns" | "settings" | "sounds" = $state("board");
+  let openLightAfterPattern = $state(false);
   let dropKey: number | null = $state(null);
   let keyEls: HTMLElement[] = $state([]);
   const AUDIO = /\.(mp3|wav|ogg|flac)$/i;
-  const TITLES = { board: "Board", sounds: "Sounds", settings: "Optionen" };
+  const TITLES = { board: "Board", patterns: "Muster", sounds: "Sounds", settings: "Optionen" };
   const connected = $derived($appState?.connection === "connected");
+  function addPatternToEffects() {
+    page = "board";
+    openLightAfterPattern = true;
+  }
   // Einrichtungs-Assistent: erst nach ein paar Sekunden ohne Board (beim Start findet die App es meist sofort)
   let setupSkipped = $state(false);
   let searchingLong = $state(false);
@@ -87,6 +93,7 @@
       {#each [0, 0, 1, 0, 1, 0, 1, 0, 0] as on}<i class:on={on === 1}></i>{/each}
     </div>
     <button class="rail-btn" class:is-on={page === "board"} onclick={() => (page = "board")}><Icon name="grid" />Board</button>
+    <button class="rail-btn" class:is-on={page === "patterns"} onclick={() => (page = "patterns")}><Icon name="palette" />Muster</button>
     <button class="rail-btn" class:is-on={page === "sounds"} onclick={() => (page = "sounds")}><Icon name="music" />Sounds</button>
     <button class="rail-btn" class:is-on={page === "settings"} onclick={() => (page = "settings")}><Icon name="gear" />Optionen</button>
     <span class="rail-sp"></span>
@@ -118,6 +125,8 @@
 
     {#if page === "settings"}
       <div class="page-wrap"><BoardPanel /></div>
+    {:else if page === "patterns"}
+      <div class="page-wrap"><LedPatternEditor onadd={addPatternToEffects} /></div>
     {:else if page === "sounds"}
       <div class="page-wrap"><Soundboard /></div>
     {:else}
@@ -145,7 +154,8 @@
           {#if $appState?.test_mode}
             <TestMode part="panel" />
           {:else if $appState?.config}
-            <Inspector index={selected} onselect={(i) => (selected = i)} onopensounds={() => (page = "sounds")} />
+            <Inspector index={selected} onselect={(i) => (selected = i)} onopensounds={() => (page = "sounds")}
+              openLight={openLightAfterPattern} onLightOpened={() => (openLightAfterPattern = false)} />
           {:else}
             <p class="hint empty-side">Sobald das Board verbunden ist, kannst du hier Tasten und Beleuchtung einstellen.</p>
           {/if}

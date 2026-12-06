@@ -1102,7 +1102,11 @@ impl Shared {
             let mut s = self.state.lock().unwrap();
             let (map, actions) = s.active_map();
             self.now_playing.want(s.prefs.music_leds || s.oled_live.values().any(|w| *w == Widget::Song));
-            let colors = if s.prefs.music_leds {
+            let pattern_active = s.config.as_ref()
+                .and_then(|c| c["leds"]["effect"].as_str()) == Some("custom");
+            let colors = if pattern_active {
+                vec![None; 9]
+            } else if s.prefs.music_leds {
                 let bands = audio.music_bands;
                 // Melody uses the mid band only; high frequencies often contain hi-hats and made it noisy.
                 let (level, beat) = bands.map(|b| match s.prefs.music_source.as_str() {

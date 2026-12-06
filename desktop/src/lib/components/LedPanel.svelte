@@ -26,6 +26,7 @@
     ["twinkle", "Funkeln", true, true],
     ["breathe", "Atmen", true, true],
     ["static", "Statisch", false, true],
+    ["custom", "Eigenes Muster", false, false],
     ["dim", "Gedimmt", false, true],
     ["off", "Aus", false, false],
   ] as const;
@@ -39,6 +40,7 @@
   // Alte Firmware liefert kein press_effect → so lesen, wie Firmware 0.9 es umdeuten würde
   const leds = $derived($appState?.config?.leds ? migrateLeds($appState.config.leds) : undefined);
   const effect = $derived(EFFECTS.find((e) => e[0] === leds?.effect));
+  const effectName = $derived(leds?.effect === "custom" ? (leds.pattern_name?.trim() || "Eigenes Muster") : effect?.[1] ?? "");
   const press = $derived(PRESS.find((p) => p[0] === leds?.press_effect));
   const tooOld = $derived(($appState?.proto ?? 6) < 6);
   const setLeds = (change: Partial<Leds>) => updateConfig((c) => (c.leds = { ...migrateLeds(c.leds), ...change }));
@@ -62,6 +64,7 @@
   const musicMixerEffect = $derived($appState?.music_mixer_effect ?? "breathe");
   const shownEffect = $derived($appState?.prefs?.music_leds && $appState.prefs.music_mixer ? musicMixerEffect : leds?.effect);
   const previewStyleNow = $derived(shownEffect);
+  const shownName = $derived(shownEffect === leds?.effect ? effectName : EFFECTS.find((e) => e[0] === shownEffect)?.[1] ?? "");
   const musicLedColor = (i: number) => {
     const color = $appState?.status_leds?.[i] ?? leds?.colors[i];
     return color ? `rgb(${color[0]} ${color[1]} ${color[2]})` : "var(--panel)";
@@ -142,11 +145,11 @@
       {/if}
     </div>
     <div class="sec">
-      <div class="sec-h">Effekt · ganzes Board{shownEffect ? ` · ${EFFECTS.find((e) => e[0] === shownEffect)?.[1] ?? ""}` : ""}</div>
+      <div class="sec-h">Effekt · ganzes Board{shownName ? ` · ${shownName}` : ""}</div>
       <div class="grid-3">
         {#each EFFECTS as [k, name]}
           <button class="tile tile-row" class:is-on={shownEffect === k} aria-pressed={shownEffect === k} disabled={tooOld && k === "dim"}
-            onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{name}</button>
+            onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{k === "custom" ? (leds.pattern_name?.trim() || name) : name}</button>
         {/each}
       </div>
       <div class="slider"><label for="br">Helligkeit</label>
