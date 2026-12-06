@@ -7,7 +7,7 @@ from leds import FX
 KEY_COUNT = 9
 MAX_LINE = 4096
 NVM_BYTES = 4096  # microcontroller.nvm des RP2040 – gepackte Config muss hineinpassen
-HELLO = {"ok": True, "device": "macroboard", "proto": 10, "fw": "circuitpython-0.15", "keys": 9}
+HELLO = {"ok": True, "device": "macroboard", "proto": 11, "fw": "circuitpython-0.16", "keys": 9}
 
 
 class Mode:
@@ -30,6 +30,7 @@ EFFECT_WRAP_MS = 192000  # Effekt-Uhr läuft im Kreis; passt für alle Tempi ohn
 
 EFFECTS = ("off", "static", "rainbow", "breathe", "wave", "spectrum", "comet", "plasma", "twinkle", "dim", "custom")
 PRESS_EFFECTS = ("glow", "fade", "ring", "cross", "flash", "off")
+PATTERN_STEPS = 24  # × ~83 Byte: lässt neben der Belegung genug von den 4 KB frei
 WHITE = [255, 255, 255]
 _MAGIC = b"MB\x01"
 
@@ -40,7 +41,6 @@ def default_config():
     leds = {"effect": "rainbow", "brightness": 77, "speed": 5,
             "colors": [[255, 255, 255] for _ in range(KEY_COUNT)],
             "press_color": [255, 255, 255], "press_effect": "glow", "press_dur": 4, "fx": {}}
-    leds["pattern"] = [{"seconds": 1, "color": [255, 0, 0]}, {"seconds": 1, "color": [0, 0, 255]}]
     return {"keys": keys, "layer": [{"type": "none"} for _ in range(KEY_COUNT)], "leds": leds}
 
 
@@ -169,19 +169,25 @@ def validate_leds(obj):
     if "press_color" not in obj:
         raise ValueError("leds.press_color fehlt")
     pc = obj["press_color"]
-    return {"effect": obj["effect"],
+    out = {"effect": obj["effect"],
             "brightness": _int(obj.get("brightness"), 0, 255, "leds.brightness"),
             "speed": _int(obj.get("speed"), 1, 10, "leds.speed"),
             "colors": [_color(c, "leds.colors") for c in colors],
             "press_color": None if pc is None else _color(pc, "leds.press_color"),
             "press_effect": _press_effect(obj.get("press_effect")),
             "press_dur": _int(obj.get("press_dur"), 1, 10, "leds.press_dur"),
-            "fx": _fx(obj.get("fx")), "pattern": _pattern(obj.get("pattern")),
-            "pattern_name": _pattern_name(obj.get("pattern_name")),
-            "pattern_speed": _pattern_speed(obj.get("pattern_speed")),
-            "pattern_mode": _choice(obj.get("pattern_mode"), ("loop", "pingpong"), "loop", "leds.pattern_mode"),
-            "pattern_transition": _choice(obj.get("pattern_transition"), ("cut", "fade"), "cut", "leds.pattern_transition"),
-            "pattern_gradient": _bool(obj.get("pattern_gradient"), False, "leds.pattern_gradient")}
+            "fx": _fx(obj.get("fx"))}
+    out.update(_pattern_fields(obj))  # ponytail: kein {**…} – MicroPython kennt das nicht
+    return out
+
+
+def _pattern_fields(obj):
+    """Eigenes Muster (v11): nur gesetzte Felder speichern – jedes Byte zählt in den 4 KB."""
+    check = {"pattern": _pattern, "pattern_name": _pattern_name, "pattern_speed": _pattern_speed,
+             "pattern_mode": lambda x: _choice(x, ("loop", "pingpong"), "loop", "leds.pattern_mode"),
+             "pattern_transition": lambda x: _choice(x, ("cut", "fade"), "cut", "leds.pattern_transition"),
+             "pattern_gradient": lambda x: _bool(x, False, "leds.pattern_gradient")}
+    return {k: f(obj[k]) for k, f in check.items() if obj.get(k) is not None}
 
 
 def _pattern_name(value):
@@ -192,24 +198,30 @@ def _pattern_name(value):
     return value.strip()[:24]
 
 
+def _hex_colors(colors):
+    """9 Farben als Text "rrggbb…" (54 Zeichen) – halb so groß wie [[r,g,b],…]."""
+    return "".join("%02x%02x%02x" % tuple(c) for c in colors)
+
+
 def _pattern(raw):
-    if raw is None:
-        return [{"seconds": 1, "color": [255, 0, 0]}, {"seconds": 1, "color": [0, 0, 255]}]
-    if not isinstance(raw, list) or not 1 <= len(raw) <= 32:
-        raise ValueError("leds.pattern muss 1-32 Schritte enthalten")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= PATTERN_STEPS:
+        raise ValueError("leds.pattern muss 1-%d Schritte enthalten" % PATTERN_STEPS)
     out = []
     for i, step in enumerate(raw):
         if not isinstance(step, dict):
             raise ValueError("leds.pattern[%d] muss ein Objekt sein" % i)
-        item = {"seconds": _duration(step.get("seconds"), "leds.pattern.seconds")}
-        if step.get("colors") is not None:
-            colors = step["colors"]
-            if not isinstance(colors, list) or len(colors) != 9:
+        colors = step.get("colors")
+        if isinstance(colors, str):
+            colors = colors.lower()
+            if len(colors) != 6 * KEY_COUNT or any(ch not in "0123456789abcdef" for ch in colors):
+                raise ValueError("leds.pattern.colors muss 54 Hex-Zeichen haben")
+        elif colors is not None:  # Firmware 0.15 speicherte Listen – beim Laden umwandeln
+            if not isinstance(colors, list) or len(colors) != KEY_COUNT:
                 raise ValueError("leds.pattern.colors muss 9 Farben enthalten")
-            item["colors"] = [_color(c, "leds.pattern.colors") for c in colors]
+            colors = _hex_colors([_color(c, "leds.pattern.colors") for c in colors])
         else:
-            item["color"] = _color(step.get("color"), "leds.pattern.color")
-        out.append(item)
+            colors = _hex_colors([_color(step.get("color"), "leds.pattern.color")] * KEY_COUNT)
+        out.append({"seconds": _duration(step.get("seconds"), "leds.pattern.seconds"), "colors": colors})
     return out
 
 

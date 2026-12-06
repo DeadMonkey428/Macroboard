@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { appState, updateConfig } from "$lib/store";
-  import { migrateLeds, patternDuration, patternFrame, patternPosition, type Leds, type RGB } from "$lib/leds";
+  import { hexColors, migrateLeds, PATTERN_STEPS, patternDuration, patternFrame, patternPosition, stepRgb, type Leds, type RGB } from "$lib/leds";
   import Icon from "./Icon.svelte";
 
-  type PatternStep = { seconds: number; color?: RGB; colors?: RGB[] };
+  /** Im Editor: Farben als Liste; gespeichert wird kompakt (hexColors). */
+  type PatternStep = { seconds: number; colors: RGB[] };
   let { onadd }: { onadd: () => void } = $props();
   type Template = { id: string; name: string; note: string; seconds: number; palette: RGB[]; mode: "wave" | "all" | "fire" };
   const TEMPLATES: Template[] = [
@@ -15,13 +16,10 @@
   ];
   const hex = (c: RGB | number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
   const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
-  const stepColors = (step: PatternStep): RGB[] => Array.from({ length: 9 }, (_, i) =>
-    [...(step.colors?.[i] ?? step.color ?? [255, 45, 146])] as RGB,
-  );
   const secondsLabel = (seconds: number) => seconds === 0 || seconds % 1 !== 0 ? seconds.toFixed(1) : seconds.toFixed(0);
   const leds = $derived($appState?.config?.leds ? migrateLeds($appState.config.leds) : undefined);
   const steps = $derived.by(() => {
-    if (leds?.pattern?.length) return leds.pattern;
+    if (leds?.pattern?.length) return leds.pattern.map((s) => ({ seconds: s.seconds, colors: stepRgb(s) }));
     const base = leds?.colors ?? Array.from({ length: 9 }, () => [255, 45, 146] as RGB);
     return [{ seconds: 1, colors: base.map((c) => [...c] as RGB) }];
   });
@@ -37,7 +35,7 @@
   const preview = $derived(animation
     ? patternPosition(animation, elapsedMs / 1000)
     : { index: 0, step: steps[0], next: steps[0], progress: 0, remaining: steps[0].seconds });
-  const previewColors = $derived(animation ? patternFrame(animation, elapsedMs / 1000) : stepColors(preview.step));
+  const previewColors = $derived(animation ? patternFrame(animation, elapsedMs / 1000) : steps[0].colors);
   const patternSpeed = $derived(leds?.pattern_speed ?? 1);
   const patternMode = $derived(leds?.pattern_mode ?? "loop");
   const patternTransition = $derived(leds?.pattern_transition ?? "cut");
@@ -45,7 +43,7 @@
 
   function savePattern(pattern: PatternStep[]) {
     updateConfig((c) => {
-      c.leds = { ...migrateLeds(c.leds), pattern };
+      c.leds = { ...migrateLeds(c.leds), pattern: pattern.map((s) => ({ seconds: s.seconds, colors: hexColors(s.colors) })) };
     });
   }
   function addToBoardEffects() {
@@ -72,7 +70,7 @@
     updateConfig((c) => {
       const current = migrateLeds(c.leds);
       c.leds = { ...current, effect: current.effect === "custom" ? "off" : current.effect,
-        pattern: [{ seconds: 1, colors: Array.from({ length: 9 }, () => [0, 0, 0] as RGB) }], pattern_name: "" };
+        pattern: [{ seconds: 1, colors: "000000".repeat(9) }], pattern_name: "" };
     });
   }
   function applyTemplate(template: Template) {
@@ -85,26 +83,25 @@
     savePattern(pattern);
   }
   function setDuration(index: number, value: number) {
-    const pattern = steps.map((s) => ({ seconds: s.seconds, colors: stepColors(s) }));
+    const pattern = steps.map((s) => ({ seconds: s.seconds, colors: s.colors }));
     const numeric = Number(value);
     pattern[index].seconds = Math.max(0, Math.min(60, Math.round((Number.isFinite(numeric) ? numeric : 0) * 20) / 20));
     savePattern(pattern);
   }
   function setColor(stepIndex: number, keyIndex: number, value: string) {
-    const pattern = steps.map((s) => ({ seconds: s.seconds, colors: stepColors(s) }));
-    pattern[stepIndex].colors![keyIndex] = rgb(value);
+    const pattern = steps.map((s) => ({ seconds: s.seconds, colors: [...s.colors] }));
+    pattern[stepIndex].colors[keyIndex] = rgb(value);
     savePattern(pattern);
   }
   function addStep() {
-    if (steps.length >= 32) return;
-    const pattern = steps.map((s) => ({ seconds: s.seconds, colors: stepColors(s) }));
-    const previous = pattern[pattern.length - 1];
-    pattern.push({ seconds: 1, colors: previous.colors!.map((c) => [...c] as RGB) });
+    if (steps.length >= PATTERN_STEPS) return;
+    const pattern = [...steps];
+    pattern.push({ seconds: 1, colors: steps[steps.length - 1].colors.map((c) => [...c] as RGB) });
     savePattern(pattern);
   }
   function removeStep(index: number) {
     if (steps.length <= 1) return;
-    savePattern(steps.filter((_, i) => i !== index).map((s) => ({ seconds: s.seconds, colors: stepColors(s) })));
+    savePattern(steps.filter((_, i) => i !== index));
   }
 </script>
 
@@ -113,6 +110,12 @@
     <span class="empty-icon"><Icon name="palette" size={24} /></span>
     <h2>LED-Muster</h2>
     <p>Verbinde dein MacroBoard, um ein eigenes Muster zu erstellen.</p>
+  </section>
+{:else if ($appState.proto ?? 0) < 11}
+  <section class="empty-patterns">
+    <span class="empty-icon"><Icon name="palette" size={24} /></span>
+    <h2>LED-Muster</h2>
+    <p>Eigene Muster brauchen Firmware 0.16 – unter Optionen → Board aktualisieren.</p>
   </section>
 {:else}
   <main class="patterns">
@@ -217,7 +220,7 @@
           </div>
           <div class="key-colors">
             {#each Array.from({ length: 9 }, (_, key) => key) as key}
-              {@const color = step.colors?.[key] ?? step.color ?? [255, 45, 146]}
+              {@const color = step.colors[key]}
               <label class="key-color" style="--key-color:{hex(color)}" title="Taste {key + 1}: {hex(color)}">
                 <span class="key-number">{key + 1}</span>
                 <span class="color-dot" style="--key-color:{hex(color)}"><input type="color" aria-label="Layer {i + 1}, Taste {key + 1}" title={patternGradient && key > 0 && key < 8 ? "Wird durch den Farbverlauf festgelegt" : undefined} disabled={patternGradient && key > 0 && key < 8} value={hex(color)}
@@ -229,7 +232,7 @@
       {/each}
     </div>
 
-    <button class="add-step" disabled={steps.length >= 32} onclick={addStep}>
+    <button class="add-step" disabled={steps.length >= PATTERN_STEPS} onclick={addStep}>
       <span class="add-icon"><Icon name="plus" /></span>
       <span><b>Layer hinzufügen</b><small>Kopiert die Farben des letzten Layers</small></span>
     </button>

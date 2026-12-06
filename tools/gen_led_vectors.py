@@ -18,13 +18,14 @@ NEVER = [1000.0] * 9
 RECENT = [0.0, 0.3, 0.75, 1.2, 1000.0, 0.05, 1.9, 1000.0, 0.5]  # s seit letztem Loslassen
 
 
-def case(effect, speed, t, pressed, pc, since, pe, dur, fx=None):
+def case(effect, speed, t, pressed, pc, since, pe, dur, fx=None, extra=None, status=None):
     leds = {"effect": effect, "brightness": 77, "speed": speed, "colors": COLORS, "press_color": pc,
             "press_effect": pe, "press_dur": dur}
     if fx is not None:
         leds["fx"] = fx
-    return {"leds": leds, "t": t, "pressed": pressed, "since": since,
-            "out": [list(p) for p in frame(leds, t, pressed, since)]}
+    leds.update(extra or {})
+    return {"leds": leds, "t": t, "pressed": pressed, "since": since, "status": status,
+            "out": [list(p) for p in frame(leds, t, pressed, since, status)]}
 
 
 cases = []
@@ -42,6 +43,23 @@ for effect, params in FX.items():
         for v in range(lo, hi + 1):
             for t in (0.37, 2.4, 100.25):
                 cases.append(case(effect, 5, t, [False] * 9, None, NEVER, "off", 4, {effect: {name: v}}))
+
+# Eigenes Muster: Schleife/Pendel, harter Wechsel/Überblenden, Verlauf, Tempo, Schritt mit 0 s
+STEPS = [{"seconds": s, "colors": "".join("%02x%02x%02x" % tuple((v + k * 40) % 256 for v in c) for c in COLORS)}
+         for k, s in enumerate((0.5, 1, 0, 0.35, 2))]
+for mode, tr, grad, spd, n, t in itertools.product(("loop", "pingpong"), ("cut", "fade"), (False, True),
+                                                   (0.25, 1, 2.55), (1, 2, 5), (0, 0.3, 0.49, 1.4, 3.77, 191.9)):
+    cases.append(case("custom", 5, t, [False] * 9, None, NEVER, "off", 4,
+                      extra={"pattern": STEPS[:n], "pattern_mode": mode, "pattern_transition": tr,
+                             "pattern_gradient": grad, "pattern_speed": spd}))
+cases.append(case("custom", 5, 1.0, [False] * 9, None, NEVER, "off", 4))  # ohne Muster: rot
+cases.append(case("custom", 5, 1.0, [False] * 9, None, NEVER, "off", 4, extra={"pattern": [dict(STEPS[2])]}))
+
+# Status vom PC: liegt über dem Grundeffekt (nicht über dem eigenen Muster), Druck-Effekt darüber
+STATUS = [None, [255, 0, 0], None, None, [0, 255, 0], None, None, None, [1, 2, 3]]
+for effect, pe, pressed in itertools.product(("rainbow", "static", "custom"), ("glow", "ring"), (PRESSED, [False] * 9)):
+    cases.append(case(effect, 5, 2.4, pressed, [255, 46, 136], RECENT, pe, 4,
+                      extra={"pattern": STEPS[:2]}, status=STATUS))
 
 with open(os.path.join(ROOT, "desktop", "src", "lib", "led_vectors.json"), "w", newline="\n") as f:
     json.dump(cases, f, separators=(",", ":"))

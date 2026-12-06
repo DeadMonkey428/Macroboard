@@ -44,15 +44,28 @@ def _mix(a, b, f):
     return (int(a[0] + (b[0] - a[0]) * f), int(a[1] + (b[1] - a[1]) * f), int(a[2] + (b[2] - a[2]) * f))
 
 
+_RED = "ff0000" * 9
+_decoded = {}
+
+
+def _rgb9(text):
+    """ "rrggbb"×9 → 9 Farben; gemerkt, damit das Board nicht jedes Bild neu zerlegt."""
+    if text not in _decoded:
+        if len(_decoded) > 40:  # ponytail: Muster gewechselt → einfach alles vergessen
+            _decoded.clear()
+        _decoded[text] = [(int(text[i:i + 2], 16), int(text[i + 2:i + 4], 16), int(text[i + 4:i + 6], 16))
+                          for i in range(0, 54, 6)]
+    return _decoded[text]
+
+
 def _pattern_frame(leds, t):
-    pattern = leds.get("pattern") or [{"seconds": 1, "color": [255, 0, 0]}]
+    pattern = leds.get("pattern") or [{"seconds": 1, "colors": _RED}]
     order = list(pattern)
     if leds.get("pattern_mode") == "pingpong" and len(pattern) > 2:
         order.extend(pattern[-2:0:-1])
     order = [step for step in order if step["seconds"] > 0]
     if not order:
-        step = pattern[0]
-        current = step.get("colors", [step.get("color", [255, 0, 0])] * 9)
+        current = _rgb9(pattern[0]["colors"])
         if leds.get("pattern_gradient"):
             current = [_mix(current[0], current[8], i / 8) for i in range(9)]
         return current
@@ -67,11 +80,8 @@ def _pattern_frame(leds, t):
     step = order[index]
     next_step = order[(index + 1) % len(order)]
 
-    def colors_for(item):
-        return [item.get("colors", [item.get("color", [255, 0, 0])] * 9)[i] for i in range(9)]
-
-    current = colors_for(step)
-    target = colors_for(next_step)
+    current = _rgb9(step["colors"])
+    target = _rgb9(next_step["colors"])
     if leds.get("pattern_gradient"):
         start, end = current[0], current[8]
         current = [_mix(start, end, i / 8) for i in range(9)]

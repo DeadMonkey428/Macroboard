@@ -211,7 +211,7 @@ def test_hello():
     from protocol import HELLO
     r, new, _ = reply(b'{"cmd":"hello"}')
     assert r == dict(HELLO, time_ms=0, displays=[], update_mode=False, oled_slots=[], test_mode=False) and new is None
-    assert (HELLO["proto"], HELLO["fw"]) == (10, "circuitpython-0.15")
+    assert (HELLO["proto"], HELLO["fw"]) == (11, "circuitpython-0.16")
 
 
 def test_test_mode_switches_and_is_reported_in_hello():
@@ -359,7 +359,7 @@ def icon_cmd(icons, msg):
 def test_hello_reports_displays_slots_and_update_mode():
     from protocol import handle_line
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config(), 7, FakeIcons((0, 8), True, (0, 1, 8)))[0])
-    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (10, [0, 8], [0, 1, 8], True)
+    assert (r["proto"], r["displays"], r["oled_slots"], r["update_mode"]) == (11, [0, 8], [0, 1, 8], True)
     r = json.loads(handle_line(b'{"cmd":"hello"}', default_config())[0])  # ohne Displays
     assert (r["displays"], r["oled_slots"], r["update_mode"]) == ([], [], False)
 
@@ -537,6 +537,33 @@ def test_worst_case_config_fits_storage():
     m = merge_config(default_config(), cfg)
     assert len(pack(m)) <= NVM_BYTES
     assert unpack(pack(m)) == m
+
+
+def test_longest_pattern_fits_storage_and_line():
+    from protocol import NVM_BYTES, MAX_LINE, PATTERN_STEPS
+    cfg = default_config()
+    cfg["leds"].update(effect="custom", pattern=[{"seconds": 59.95, "colors": "ffffff" * 9}] * PATTERN_STEPS,
+                       pattern_name="x" * 24, pattern_speed=2.55, pattern_mode="pingpong",
+                       pattern_transition="fade", pattern_gradient=True)
+    m = merge_config(default_config(), cfg)
+    assert len(pack(m)) <= NVM_BYTES - 1000  # neben der Standardbelegung bleibt Platz für eigene Tasten
+    assert len(json.dumps({"cmd": "set_config", "config": m}, separators=(",", ":"))) < MAX_LINE
+    assert unpack(pack(m)) == m
+
+
+def test_pattern_compact_and_old_lists_converted():
+    leds = default_config()["leds"]
+    assert not any(k.startswith("pattern") for k in validate_leds(leds))  # ohne Muster: nichts gespeichert
+    old = dict(leds, pattern=[{"seconds": 1, "color": [255, 0, 16]},
+                              {"seconds": 0.5, "colors": [[1, 2, 3]] * 9}])  # so speicherte Firmware 0.15
+    assert validate_leds(old)["pattern"] == [{"seconds": 1, "colors": "ff0010" * 9},
+                                            {"seconds": 0.5, "colors": "010203" * 9}]
+    assert validate_leds(dict(leds, pattern=[{"seconds": 1, "colors": "ABCDEF" * 9}]))["pattern"][0]["colors"] == "abcdef" * 9
+    for bad in ("ff" * 26, "gg0000" * 9, " f0000" + "ff0000" * 8, "-f0000" + "ff0000" * 8, [[1, 2, 3]] * 8):
+        raises(validate_leds, dict(leds, pattern=[{"seconds": 1, "colors": bad}]))
+    raises(validate_leds, dict(leds, pattern=[]))
+    raises(validate_leds, dict(leds, pattern=[{"seconds": 1, "colors": "000000" * 9}] * 25))
+    raises(validate_leds, dict(leds, pattern=[{"seconds": 61, "colors": "000000" * 9}]))
 
 
 def test_set_config_rejects_config_too_big_for_storage():

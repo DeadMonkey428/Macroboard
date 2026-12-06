@@ -13,7 +13,8 @@ export interface Leds {
   press_dur?: number;
   /** Einstellungen je Effekt (Firmware 0.12); fehlt = Standard */
   fx?: Record<string, Record<string, number>>;
-  pattern?: { seconds: number; color?: RGB; colors?: RGB[] }[];
+  /** Eigenes Muster (Firmware 0.16): je Schritt 9 Farben als "rrggbb"×9 – Listen nur noch von Firmware 0.15 */
+  pattern?: PatternStep[];
   pattern_name?: string;
   pattern_speed?: number;
   pattern_mode?: "loop" | "pingpong";
@@ -33,6 +34,20 @@ export const FX: Record<string, Record<string, [number, number, number]>> = {
 };
 export const fxValue = (l: Leds, effect: string, name: string): number => l.fx?.[effect]?.[name] ?? FX[effect][name][2];
 export type PressEffect = "glow" | "fade" | "ring" | "cross" | "flash" | "off";
+
+export type PatternStep = { seconds: number; colors?: string | RGB[]; color?: RGB };
+/** Höchstens so viele Schritte – wie PATTERN_STEPS in firmware/protocol.py (4-KB-Speicher). */
+export const PATTERN_STEPS = 24;
+
+/** 9 Farben eines Schritts lesen (Text "rrggbb"×9 oder alte Liste). */
+export function stepRgb(step: PatternStep): RGB[] {
+  const c = step.colors;
+  if (typeof c === "string") return Array.from({ length: 9 }, (_, i) => [0, 2, 4].map((j) => parseInt(c.slice(i * 6 + j, i * 6 + j + 2), 16)) as RGB);
+  return Array.from({ length: 9 }, (_, i) => [...(c?.[i] ?? step.color ?? [255, 0, 0])] as RGB);
+}
+
+/** 9 Farben → "rrggbb"×9, so wie die Firmware sie speichert. */
+export const hexColors = (colors: RGB[]): string => colors.map((c) => c.map((v) => v.toString(16).padStart(2, "0")).join("")).join("");
 
 const WHITE: RGB = [255, 255, 255];
 /** Wie firmware/protocol.py _migrate: alte Config ohne press_effect umdeuten. */
@@ -70,7 +85,10 @@ const mix = (a: RGB, b: RGB | number[], f: number): RGB => [
   Math.trunc(a[2] + (b[2] - a[2]) * f),
 ];
 const hash = (n: number) => (n * 1103515245 + 12345) % 2147483648; // exakt bis 2^53, reicht für n < 8e6
-const pymod = (a: number, b: number) => ((a % b) + b) % b; // Python-% für negative Zahlen
+const pymod = (a: number, b: number) => { // Python-% für negative Zahlen – ohne (a % b + b) % b, das rundet
+  const r = a % b;
+  return r < 0 ? r + b : r;
+};
 
 export function patternDuration(leds: Leds): number {
   const pattern = leds.pattern?.length ? leds.pattern : [{ seconds: 1, color: [255, 0, 0] as RGB }];
@@ -112,9 +130,7 @@ export function patternPosition(leds: Leds, t: number) {
 
 export function patternFrame(leds: Leds, t: number): RGB[] {
   const state = patternPosition(leds, t);
-  const readColors = (step: NonNullable<Leds["pattern"]>[number]) => Array.from({ length: 9 }, (_, i) =>
-    [...(step.colors?.[i] ?? step.color ?? [255, 0, 0])] as RGB,
-  );
+  const readColors = stepRgb;
   const gradient = (colors: RGB[]) => leds.pattern_gradient
     ? colors.map((_, i) => mix(colors[0], colors[8], i / 8))
     : colors;

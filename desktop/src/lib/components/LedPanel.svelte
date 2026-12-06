@@ -148,7 +148,7 @@
       <div class="sec-h">Effekt · ganzes Board{shownName ? ` · ${shownName}` : ""}</div>
       <div class="grid-3">
         {#each EFFECTS as [k, name]}
-          <button class="tile tile-row" class:is-on={shownEffect === k} aria-pressed={shownEffect === k} disabled={tooOld && k === "dim"}
+          <button class="tile tile-row" class:is-on={shownEffect === k} aria-pressed={shownEffect === k} disabled={(tooOld && k === "dim") || (k === "custom" && ($appState?.proto ?? 0) < 11)}
             onclick={() => (tooOld ? updateConfig((c) => (c.leds.effect = k)) : setLeds({ effect: k }))}>{k === "custom" ? (leds.pattern_name?.trim() || name) : name}</button>
         {/each}
       </div>

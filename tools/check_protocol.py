@@ -52,7 +52,7 @@ def connect(port):
 
 def run(c):
     h = c.hello()
-    check("hello v10", h.get("device") == "macroboard" and h.get("proto") == 10 and h.get("keys") == 9
+    check("hello v11", h.get("device") == "macroboard" and h.get("proto") == 11 and h.get("keys") == 9
           and isinstance(h.get("fw"), str), h)
     t = h.get("time_ms")
     check("hello time_ms 0..191999", type(t) is int and 0 <= t < 192000, t)

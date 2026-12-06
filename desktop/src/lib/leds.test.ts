@@ -5,7 +5,7 @@ import vectors from "./led_vectors.json";
 describe("frame", () => {
   it("matches firmware/leds.py for every vector", () => {
     for (const v of vectors) {
-      const out = frame(v.leds as Leds, v.t, v.pressed, v.since);
+      const out = frame(v.leds as Leds, v.t, v.pressed, v.since, (v.status ?? undefined) as Parameters<typeof frame>[4]);
       // sin/cos dürfen sich zwischen Python und JS im letzten Bit unterscheiden; +,-,*,/,sqrt sind exakt gleich.
       // Plasma: ±1 im Farbton → bis zu ±3 pro Kanal.
       const tol = ({ breathe: 1, twinkle: 1, plasma: 3 } as Record<string, number>)[v.leds.effect as string] ?? 0;
