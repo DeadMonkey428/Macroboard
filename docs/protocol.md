@@ -1,4 +1,4 @@
-# MacroBoard Protokoll v10
+# MacroBoard Protokoll v11
 
 Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_protocol.py` bestehen.
 
@@ -13,7 +13,7 @@ Vertrag zwischen PC-App und Board-Firmware. Jede Firmware muss `tools/check_prot
 
 | Anfrage | Antwort |
 |---|---|
-| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":10,"fw":"circuitpython-0.13","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
+| `{"cmd":"hello"}` | `{"ok":true,"device":"macroboard","proto":11,"fw":"circuitpython-0.16","keys":9,"time_ms":12345,"displays":[0,1,2,3,4],"oled_slots":[0,1,2,3,4],"update_mode":false}`; `time_ms` = Effekt-Uhr des Boards (0–191999 ms, läuft im Kreis), damit die App ihre Vorschau im Gleichtakt animiert |
 | `{"cmd":"get_config"}` | `{"ok":true,"config":<Config>}` |
 | `{"cmd":"set_config","config":<Config>,"save":true}` | `{"ok":true}`; Board prüft und übernimmt sofort. Mit `"save":true` (Standard, wenn das Feld fehlt) auch dauerhaft speichern; mit `"save":false` nur bis zum nächsten Neustart (Live-Vorschau, schont den Flash) |
 
@@ -102,7 +102,7 @@ Regeln:
 
 ## Status-Licht (v7)
 
-`{"cmd":"set_status","colors":[null, [255,0,0], …genau 9]}` → `{"ok":true}`. Farben je Taste vom PC (z. B. Mikro stumm = rot), liegen über Grund- und Druck-Effekt; `null` = kein Status. Nur im RAM: Neustart oder Trennen der App (DTR weg) löscht sie, die App schickt sie nach jedem Verbinden neu.
+`{"cmd":"set_status","colors":[null, [255,0,0], …genau 9]}` → `{"ok":true}`. Farben je Taste vom PC (z. B. Mikro stumm = rot, im Musikmodus die Musikfarben), liegen über dem Grundeffekt; der Druck-Effekt liegt darüber (ab Firmware 0.14, davor deckte der Status ihn zu). Beim eigenen Muster (`custom`) wird der Status nicht angezeigt. `null` = kein Status. Nur im RAM: Neustart oder Trennen der App (DTR weg) löscht sie, die App schickt sie nach jedem Verbinden neu.
 
 ## Halten, Doppelt, Ebene 2, Profil, Kurzdruck (v8, Firmware 0.11)
 
@@ -151,3 +151,22 @@ Die Standards ergeben das Bild von Firmware 0.11. Ausnahme ist `twinkle`: Dort s
 `{"cmd":"set_sleep","on":true|false}` → `{"ok":true}`. Gilt nur im RAM: LEDs aus, OLEDs abgeschaltet (Inhalt bleibt).
 Die App schickt es, wenn der PC gesperrt ist oder eine einstellbare Zeit lang keine Eingabe kam. Schließt die App den
 Datenkanal (DTR), wacht das Board sofort auf.
+
+## Eigenes Muster (v11, Firmware 0.16)
+
+`leds.effect: "custom"` spielt eine Folge von Schritten ab; jeder Schritt legt die Farbe jeder Taste fest.
+
+| Feld | Werte | Standard |
+|---|---|---|
+| `pattern` | 1–24 Schritte `{"seconds": 0–60 (Raster 0,05), "colors": "rrggbb"×9}` – 54 Hex-Zeichen, Taste 1–9 | rot |
+| `pattern_name` | Text, höchstens 24 Zeichen (erscheint in der App auf der Effekt-Kachel) | `""` |
+| `pattern_speed` | 0,25–3 (Raster 0,05), teilt alle Dauern | 1 |
+| `pattern_mode` | `"loop"` (von vorn) \| `"pingpong"` (vor und zurück) | `"loop"` |
+| `pattern_transition` | `"cut"` (harter Wechsel) \| `"fade"` (letzte ≤ 0,25 s jedes Schritts überblenden) | `"cut"` |
+| `pattern_gradient` | `true`: jede Taste als Verlauf zwischen Taste 1 und Taste 9 des Schritts | `false` |
+
+Schritte mit 0 s werden übersprungen. Fehlende Felder bleiben aus der gespeicherten Config weg (jedes Byte zählt:
+Config samt Muster muss in 4 KB passen und in eine `set_config`-Zeile). Statt `colors` als Text nimmt die Firmware
+auch eine Liste aus 9 `[r,g,b]` oder eine einzelne Farbe `color` an – so speicherte Firmware 0.15 – und wandelt sie
+beim Laden in Text um. Ältere Firmware kennt `custom` nicht und lehnt die Config ab; die App bietet das Muster
+deshalb erst ab v11 an.

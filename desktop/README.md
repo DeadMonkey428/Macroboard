@@ -29,9 +29,12 @@ Installer: `src-tauri/target/release/bundle/nsis/MacroBoard_*_x64-setup.exe` (un
 
 ## Aufbau
 
-- `src-tauri/src/board.rs` – serielle Verbindung, Protokoll v2 (`docs/protocol.md`), Port-Suche
+- `src-tauri/src/board.rs` – serielle Verbindung, Protokoll (`docs/protocol.md`), Port-Suche
 - `src-tauri/src/app.rs` – Zustand, Verbindungs-Thread, Autosave, Tastenereignisse → Aktionen
 - `src-tauri/src/autosave.rs` – Vorschau gedrosselt, dauerhaft speichern 2 s nach letzter Änderung
 - `src-tauri/src/actions.rs` – `actions.json` (in `%APPDATA%\app.macroboard.desktop\`), Programme starten
-- `src/lib/leds.ts` – LED-Effekte, identisch zu `firmware/leds.py` (Testvektoren: `python tools/gen_led_vectors.py`)
+- `src-tauri/src/audio.rs` – Mikro/Lautsprecher stumm, Musik-Analyse (Windows-Loopback, nur wenn „Auf Musik reagieren“ an ist)
+- `src-tauri/src/keymap.rs` – Profile je Programm
+- `src/lib/leds.ts` – LED-Effekte samt eigenem Muster, identisch zu `firmware/leds.py` (Testvektoren: `python tools/gen_led_vectors.py`)
+- `src/lib/components/LedPatternEditor.svelte` – Seite „Muster“
 - `src/theme.css` – alle Farben/Abstände der Optik

@@ -7,8 +7,17 @@ Makro-Tastatur mit 9 Tasten, 9 RGB-LEDs und optionalen OLEDs auf Basis eines Ras
 | `firmware/` | CircuitPython-Firmware (Board) |
 | `desktop/` | Desktop-App zum Einstellen (Tauri), siehe `desktop/README.md` |
 | `tools/` | `check_protocol.py` (prüft eine Firmware gegen das Protokoll), Testvektor-Generator |
-| `docs/protocol.md` | Protokoll zwischen App und Board (v10) |
+| `docs/protocol.md` | Protokoll zwischen App und Board (v11) |
 | `pcb/` | Platinen-Renderings |
+
+## Was die App kann
+
+- **Board:** jede Taste belegen – Tastenkürzel, Medientasten, Programme/Webseiten, Text, Makros, Umschalt-Tasten; dazu Halten, Doppelt-Drücken und eine zweite Ebene.
+- **Profile je Programm:** in der Profilleiste ein Profil anlegen und Programme zuordnen („App auswählen“ oder den Programmnamen eintippen, z. B. `photoshop.exe`). Steht das Programm im Vordergrund, gilt seine Belegung.
+- **Licht:** Effekt fürs ganze Board mit eigenen Einstellungen je Effekt, Farbe je Taste, Effekt beim Drücken.
+- **Auf Musik reagieren** (Reiter Licht): die LEDs folgen dem Ton, der am PC läuft – Quelle Kick, Bass, Kick+Bass oder Melodie, Empfindlichkeit, Beat-Farbe, „Mixer“ wechselt den Effekt passend zum Songteil. Status-Lichter wie „Mikro stumm“ bleiben sichtbar.
+- **Muster:** eigene LED-Animation aus bis zu 24 Schritten (Farbe je Taste, Dauer, Überblenden, Pendeln, Verlauf), mit Vorlagen. Braucht Firmware 0.16.
+- **OLEDs, Sounds, Ruhezustand** (Board aus bei gesperrtem PC oder ohne Eingabe) unter Optionen bzw. Sounds.
 
 ## Desktop-App bauen (Windows)
 
@@ -76,3 +85,6 @@ Taste 9 (U10) hängt direkt am I²C-Bus, nicht am Multiplexer. Mit derselben Adr
 python -m pytest firmware tools -q
 cd desktop && npm test && npm run check && cd src-tauri && cargo test
 ```
+
+In Git Bash die Tests aus `D:/…` starten, nicht `d:/…` – sonst lädt Vitest sich doppelt und meldet „no tests“.
+Nach Änderungen an `firmware/leds.py`: `python tools/gen_led_vectors.py` – die App-Vorschau muss Bild für Bild gleich rechnen.
